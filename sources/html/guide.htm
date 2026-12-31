@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>BF64 Atlas Quick Guide</title>
+</head>
+<body>
+  <a name="top"></a>
+  <h1>BF64 Atlas</h1>
+  <p>Welcome to <b>C:\HTML\GUIDE.HTM</b> &mdash; a standalone UTF-8 HTML document stored directly on your <b>BFFS</b> hard drive.</p>
+  <p><small>Quick jumps: <a href="#arch">Architecture</a> &bull; <a href="#apps">Core Tools</a> &bull; <a href="#basic">BASIC Snippet</a> &bull; <a href="@demo">Built-in @demo</a></small></p>
+  <hr>
+
+  <a name="arch"></a>
+  <h2>1. System Architecture</h2>
+  <p>BF64 Atlas runs in <b>32-bit Protected Mode</b> with a 3-tier privilege model (<i>KERN &gt; SYS &gt; USR</i>) and up to 4 independent Virtual Terminals (<code>Alt+F1</code> &ndash; <code>Alt+F4</code>).</p>
+
+  <blockquote>
+    &ldquo;Small, fast, and inspectable &mdash; every core service is a relocatable 32-bit module managed by KERNEL.SYS.&rdquo;
+  </blockquote>
+
+  <table>
+    <tr>
+      <th>Layer</th>
+      <th>Module</th>
+      <th>Privilege</th>
+      <th>Role</th>
+    </tr>
+    <tr>
+      <td>Layer 0</td>
+      <td><code>KERNEL.SYS</code></td>
+      <td><b>KERN</b></td>
+      <td>Drivers, E820 kheap, IDT, BFFS, VGA</td>
+    </tr>
+    <tr>
+      <td>Layer 1</td>
+      <td><code>OS.SYS</code></td>
+      <td><b>SYS</b></td>
+      <td>VT manager, VOL RO/RW, power &amp; launcher</td>
+    </tr>
+    <tr>
+      <td>Layer 2</td>
+      <td><code>TERMINAL.SYS</code></td>
+      <td><b>SYS</b></td>
+      <td>Interactive shell, history, PATH search</td>
+    </tr>
+    <tr>
+      <td>Layer 3</td>
+      <td><code>C:\TOOL\*.SYS</code></td>
+      <td><b>USR</b></td>
+      <td>Relocatable apps (HTML, BASIC, FM, EDIT...)</td>
+    </tr>
+  </table>
+
+  <a name="apps"></a>
+  <h2>2. Built-in Tools &amp; Shortcuts</h2>
+  <h3>Essential Commands</h3>
+  <ul>
+    <li><b>HTML [FILE.HTM]</b> &rarr; Open any UTF-8 <code>.HTM</code> file (or run <code>HTML</code> alone for <code>@demo</code>).</li>
+    <li><b>BASIC [FILE.BAS]</b> &rarr; QBasic 1.1 + C64 BASIC v2 IDE &amp; bytecode VM with Mode 13h graphics.</li>
+    <li><b>FM [PATH]</b> &rarr; Full-screen file manager with <i>Open with...</i> (<code>APPS.DB</code>).</li>
+    <li><b>TASK</b> &rarr; Live CPU% &amp; RAM monitor (<code>TASK LIST</code> for CLI output).</li>
+    <li><b>EDIT [FILE]</b> &rarr; Unlimited-line text editor with <i>Save As...</i> support.</li>
+  </ul>
+
+  <h4>Navigation Tips in HTML.SYS</h4>
+  <ol>
+    <li>Use <b>Up / Down</b> or <b>PgUp / PgDn</b> to scroll smoothly.</li>
+    <li>Press <b>Tab</b> to cycle hyperlinks and <b>Enter</b> to follow a link.</li>
+    <li>Press <b>Backspace</b> to go back, <b>F3</b> to open another file, <b>F1</b> for document info, and <b>ESC</b> to exit.</li>
+  </ol>
+
+  <a name="basic"></a>
+  <h2>3. Sample Code &amp; UTF-8 Symbols</h2>
+  <h5>QBasic 1.1 Example (Mode 13h)</h5>
+  <pre>SCREEN 13
+FOR i = 0 TO 319 STEP 4
+    LINE (160, 100)-(i, 0), (i / 4) MOD 16
+NEXT i
+LOCATE 2, 2: PRINT "BF64 Atlas!"</pre>
+
+  <h6>UTF-8 &amp; Entity Reference</h6>
+  <p>Arrows: &larr; &uarr; &rarr; &darr; &bull; Math: &plusmn; &times; &divide; &le; &ge; &ne; &bull; Quotes: &ldquo;double&rdquo; &amp; &lsquo;single&rsquo; &bull; Marks: &copy; &reg; &trade;</p>
+  <hr>
+  <p><a href="#top">&uarr; Back to Top</a> &nbsp;|&nbsp; <a href="@demo">Open Built-in @demo &rarr;</a></p>
+  <p><small>BF64 Atlas &copy; 2026 &mdash; Loaded from C:\HTML\GUIDE.HTM</small></p>
+</body>
+</html>

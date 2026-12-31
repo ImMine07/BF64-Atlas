@@ -204,7 +204,7 @@ help/atlas.hlp: $(HELP_HTM_SRCS) tools/build_img.py
 # -----------------------------------------------------------------------------
 bf64atlas.pkg: os/os_sys.bin os/terminal_sys.bin bf/bf_sys.bin \
                $(TOOL_SYS_BINS) apps/editstat.pak.bin \
-               ../samples/guide.htm help/atlas.hlp tools/build_img.py
+               html/guide.htm help/atlas.hlp tools/build_img.py
 	$(TOOL_IMG) os-pkg $@ \
 		--file OS.SYS:os/os_sys.bin:SYSTEM \
 		--file TERMINAL.SYS:os/terminal_sys.bin:SYSTEM \
@@ -220,7 +220,7 @@ bf64atlas.pkg: os/os_sys.bin os/terminal_sys.bin bf/bf_sys.bin \
 		--file DEFRAG.SYS:apps/defrag_sys.bin:TOOL \
 		--file CONVERT.SYS:apps/convert_sys.bin:TOOL \
 		--file EDITSTAT.PAK:apps/editstat.pak.bin:SYSTEM_PAK \
-		--file GUIDE.HTM:../samples/guide.htm:HTML \
+		--file GUIDE.HTM:html/guide.htm:HTML \
 		--file ATLAS.HLP:help/atlas.hlp:SYSTEM_HELP
 
 # -----------------------------------------------------------------------------
