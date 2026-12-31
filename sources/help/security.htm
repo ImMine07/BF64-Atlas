@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 3: Privileges &amp; Safety</title></head>
+<body>
+<h1>Ch 3: Privileges &amp; Safety</h1>
+<p><a href="ARCH">&larr; Ch 2</a> | <a href="#priv">3-Tier Privileges</a> | <a href="#ro">IN-USE &amp; RO</a> | <a href="#watchdog">Watchdog</a> | <a href="FILESYS">Next: Ch 4 &rarr;</a></p>
+<hr>
+<h2 id="priv">3.1 Three-Tier Privilege Model</h2>
+<p>Every running task and every BFFS file/directory carries an ownership tier: <b>KERN &gt; SYS &gt; USR</b>.</p>
+<table>
+  <tr><th>Tier</th><th>Owner</th><th>Protection Rules</th></tr>
+  <tr><td><code>KERN</code></td><td><code>KERNEL.SYS</code> (TID 0)</td><td>Cannot be modified, deleted, or killed by anyone at runtime</td></tr>
+  <tr><td><code>SYS</code></td><td><code>OS.SYS</code>, <code>C:\SYSTEM\*</code>, <code>C:\TOOL\*</code></td><td>Protected from normal user commands; requires <code>SYSTEM &lt;cmd&gt;</code> escalation</td></tr>
+  <tr><td><code>USR</code></td><td>User files, <code>C:\APPS\*</code>, <code>C:\HTML\*</code></td><td>Full read/write/delete access by default</td></tr>
+</table>
+<p>To perform administrative maintenance on <code>SYS</code> files or terminate a system task, prefix a single command with <code>SYSTEM</code> (for example, <code>SYSTEM TASK</code> or <code>SYSTEM VOL C: RW</code>).</p>
+<h2 id="ro">3.2 IN-USE &amp; Write-Protection Guards</h2>
+<ul>
+  <li><b>IN-USE Tracking:</b> Running binaries (<code>OS.SYS</code>, <code>TERMINAL.SYS</code>, active tools) and active directories are locked in memory. Attempting <code>DEL</code>, <code>EDIT</code>, or <code>RMDIR</code> on an in-use target fails immediately with <code>error: file is in use</code>.</li>
+  <li><b>Hardware Read-Only (HW-RO):</b> Floppy disk write-protect tabs are detected directly from the FDC controller status (<code>0x04</code>).</li>
+  <li><b>Software Read-Only (SW-RO):</b> Use <code>VOL C: RO</code> (persistent in BFFS superblock) or <code>VOL C: RO /T</code> (temporary until reboot) to protect a volume from accidental writes. Restore with <code>VOL C: RW</code>.</li>
+</ul>
+<h2 id="watchdog">3.3 OS Watchdog &amp; Fault Isolation</h2>
+<p>BF64 Atlas protects you from both CPU exceptions and infinite-loop freezes:</p>
+<ul>
+  <li><b>CPU Fault Recovery:</b> If a user task triggers <code>#DE</code>, <code>#UD</code>, <code>#GP</code>, or <code>#PF</code>, the kernel automatically leaves VGA graphics mode (restoring 80&times;25 text), displays a clean Fault diagnostic screen with vector/EIP/CR2, reclaims all <code>kheap</code> memory owned by the crashed TID, and returns cleanly to the shell.</li>
+  <li><b>Application Not Responding Watchdog:</b> The PIT timer monitors user tasks for activity heartbeats (screen output, keyboard polling, yields). If an app stops responding for <b>5 seconds</b>, OS.SYS opens a recovery dialog letting you choose <b>[T / Enter] Terminate</b> or <b>[W / ESC] Wait (+5s)</b>.</li>
+</ul>
+<hr>
+<p><a href="ARCH">&larr; Ch 2: OS Architecture</a> | <a href="FILESYS">Next: Ch 4: BFFS Filesystem &rarr;</a></p>
+</body></html>

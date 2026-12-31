@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head><title>BF64 Atlas — Official OS Manual</title></head>
+<body>
+<h1>BF64 Atlas Manual</h1>
+<p>Welcome to the complete built-in reference manual for <b>BF64 Atlas</b>, a 32-bit protected-mode operating system with preemptive multitasking, Unified BFFS storage, native VGA graphics, and modular system tools.</p>
+<p>All 20 chapters and the structured Table of Contents index are bundled inside a single package: <code>C:\SYSTEM\HELP\ATLAS.HLP</code> (<b>BHP1 v1</b>).</p>
+<blockquote><b>Quick Tip:</b> Press <b>Tab</b> at any time to open or close the Contents sidebar. Use <b>Up/Down/PgUp/PgDn</b> + <b>Enter</b> to jump to any chapter, or <b>Left/Right</b> + <b>Enter</b> to follow links on this page.</blockquote>
+<hr>
+<h2>Part I &mdash; Core OS &amp; Architecture</h2>
+<table>
+  <tr><th>Chapter</th><th>Topic</th><th>Summary</th></tr>
+  <tr><td><a href="GETSTART">Ch 1</a></td><td>Getting Started</td><td>Booting, Setup wizard, first login &amp; safe shutdown</td></tr>
+  <tr><td><a href="ARCH">Ch 2</a></td><td>OS Architecture</td><td>3-layer kernel/OS/shell, E820 RAM, SYS1 &amp; PAK1</td></tr>
+  <tr><td><a href="SECURITY">Ch 3</a></td><td>Privileges &amp; Safety</td><td>KERN/SYS/USR tiers, IN-USE, HW/SW-RO &amp; Watchdog</td></tr>
+  <tr><td><a href="FILESYS">Ch 4</a></td><td>BFFS Filesystem</td><td>Unified BFFS layout, drives, directories &amp; PATH</td></tr>
+  <tr><td><a href="SHELL">Ch 5</a></td><td>Atlas Shell</td><td>Complete TERMINAL.SYS command &amp; error reference</td></tr>
+  <tr><td><a href="APPS">Ch 6</a></td><td>Apps &amp; Packages</td><td>APPS.DB, INSTALL/UNINSTALL, associations &amp; 16-bit RUN</td></tr>
+  <tr><td><a href="MULTITASK">Ch 7</a></td><td>Multitasking &amp; VTs</td><td>4 Virtual Terminals, BG/KILL, heap ownership &amp; Watchdog</td></tr>
+  <tr><td><a href="SETUP">Ch 8</a></td><td>Setup &amp; Recovery</td><td>Fresh install, upgrade, FNV-1a repair &amp; crash recovery</td></tr>
+</table>
+<h2>Part II &mdash; Programming &amp; Viewers</h2>
+<table>
+  <tr><th>Chapter</th><th>Topic</th><th>Summary</th></tr>
+  <tr><td><a href="BF">Ch 9</a></td><td>Brainfuck (BF.SYS)</td><td>TUI IDE, 32 KB tape, .BFC IR cache &amp; optimizer</td></tr>
+  <tr><td><a href="BASIC">Ch 10</a></td><td>BASIC (BASIC.SYS)</td><td>QBasic + C64 v2, Mode 12h/13h graphics, sound &amp; .BSC</td></tr>
+  <tr><td><a href="HTML">Ch 11</a></td><td>HTML Viewer</td><td>Mode 12h UTF-8 HTML renderer &amp; tag scaling</td></tr>
+</table>
+<h2>Part III &mdash; Built-in System Tools</h2>
+<table>
+  <tr><th>Chapter</th><th>Topic</th><th>Summary</th></tr>
+  <tr><td><a href="EDIT">Ch 12</a></td><td>Text Editor</td><td>Unlimited-line full-screen editor (EDIT.SYS)</td></tr>
+  <tr><td><a href="FM">Ch 13</a></td><td>File Manager</td><td>Drive view, BFFS browser &amp; APPS.DB Open-With</td></tr>
+  <tr><td><a href="TASK">Ch 14</a></td><td>Task Manager</td><td>Live CPU%, kheap telemetry &amp; process termination</td></tr>
+  <tr><td><a href="SETTINGS">Ch 15</a></td><td>System Settings</td><td>Console theme, System Info, VM opt &amp; OS.CFG</td></tr>
+  <tr><td><a href="FORMAT">Ch 16</a></td><td>Disk Format</td><td>Quick &amp; Full BFFS volume formatter</td></tr>
+  <tr><td><a href="DEFRAG">Ch 17</a></td><td>Disk Defragmenter</td><td>Cluster compaction &amp; orphan block reclamation</td></tr>
+  <tr><td><a href="CONVERT">Ch 18</a></td><td>BFFS Migration</td><td>Legacy BF64FS v1/v2 to Unified BFFS converter</td></tr>
+  <tr><td><a href="TROUBLE">Ch 19</a></td><td>Troubleshooting</td><td>Fault codes, Watchdog hangs &amp; recovery checklist</td></tr>
+</table>
+<hr>
+<h2 id="keys">Help Viewer Controls</h2>
+<ul>
+  <li><b>Tab</b> &mdash; Open / close the Table of Contents sidebar</li>
+  <li><b>Up / Down / PgUp / PgDn / Home / End</b> &mdash; Scroll page or TOC list</li>
+  <li><b>Left / Right</b> &mdash; Select previous / next hyperlink in document</li>
+  <li><b>Enter</b> &mdash; Open selected hyperlink or TOC chapter</li>
+  <li><b>Backspace</b> &mdash; Return to previous topic &amp; scroll position</li>
+  <li><b>H</b> &mdash; Return to this Home page (<code>INDEX</code>)</li>
+  <li><b>F1</b> &mdash; Inspect <code>.HLP</code> package metadata &amp; stats</li>
+  <li><b>ESC</b> &mdash; Close TOC/overlay or exit Help back to caller</li>
+</ul>
+<p>Next: <a href="GETSTART">Ch 1: Getting Started &rarr;</a></p>
+</body></html>

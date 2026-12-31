@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 17: Disk Defragmenter (DEFRAG.SYS)</title></head>
+<body>
+<h1>Ch 17: Disk Defragmenter (DEFRAG.SYS)</h1>
+<p><a href="FORMAT">&larr; Ch 16</a> | <a href="#how">How It Works</a> | <a href="#usage">Usage</a> | <a href="CONVERT">Next: Ch 18 &rarr;</a></p>
+<hr>
+<h2 id="how">17.1 Cluster Compaction &amp; Cleanup</h2>
+<p>Over time, creating and deleting files on BFFS can scatter 4 KB cluster chains across the disk. <b>DEFRAG.SYS</b> performs two maintenance passes:</p>
+<ol>
+  <li><b>Orphan Reclamation:</b> Detects and frees any allocated clusters no longer referenced by a live directory entry.</li>
+  <li><b>Contiguous Compaction:</b> Relocates fragmented file chains into contiguous clusters and updates directory start pointers atomically.</li>
+</ol>
+<h2 id="usage">17.2 Usage</h2>
+<pre>DEFRAG          ; Open interactive BFFS drive selector
+DEFRAG C:       ; Preselect drive C: for defragmentation</pre>
+<p>When finished, <code>DEFRAG.SYS</code> reports the exact number of clusters moved and orphaned blocks cleaned. Do not power off while defragmentation is in progress.</p>
+<hr>
+<p><a href="FORMAT">&larr; Ch 16: Disk Format</a> | <a href="CONVERT">Next: Ch 18: BFFS Migration &rarr;</a></p>
+</body></html>

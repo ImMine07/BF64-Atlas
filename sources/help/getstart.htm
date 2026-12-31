@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 1: Getting Started</title></head>
+<body>
+<h1>Ch 1: Getting Started</h1>
+<p><a href="INDEX">&larr; Home</a> | <a href="#boot">Booting</a> | <a href="#first">First Session</a> | <a href="#power">Shutdown</a> | <a href="ARCH">Next: Ch 2 &rarr;</a></p>
+<hr>
+<h2 id="boot">1.1 Booting BF64 Atlas</h2>
+<p>BF64 Atlas ships as a standard <b>1.44 MB bootable floppy image</b> (<code>bf64_pm32.img</code>) that installs cleanly onto a primary ATA hard disk (<code>C:</code>).</p>
+<ol>
+  <li><b>From Setup Floppy (Drive A:)</b>: Boots the 4-sector Unreal Mode Stage 2 loader, loads <code>KERNEL.SYS</code> at <code>0x00100000</code>, and launches <b>SETUP.SYS</b> to install, upgrade, or repair <code>C:</code>.</li>
+  <li><b>From Hard Disk (Drive C:)</b>: The MBR loads Unified BFFS Stage 2 + <code>KERNEL.SYS</code>, starts background daemon <code>OS.SYS</code> (TID 1), and spawns Terminal #1 (<code>TERMINAL.SYS</code>) in 80&times;25 text mode.</li>
+</ol>
+<blockquote><b>Hardware Requirements:</b> 32-bit x86 (i386+) CPU, VGA-compatible display, PS/2 keyboard, 4 MB+ RAM (up to ~3.5 GB via BIOS INT 15h E820), and ATA/IDE hard disk or floppy drive.</blockquote>
+<h2 id="first">1.2 Your First Terminal Session</h2>
+<p>Once booted into <code>C:\&gt;</code>, try these essential commands:</p>
+<pre>VER                    ; Show OS version and Build number
+DIR                    ; List files and directories on C:
+FM                     ; Open the interactive File Manager
+BASIC                  ; Launch the QBasic/C64 BASIC IDE
+HTML DEMO              ; View the Mode 12h UTF-8 HTML showcase
+HELP                   ; Open this Help Center (press Tab for TOC)</pre>
+<p>You can switch between <b>4 independent Virtual Terminals</b> at any time using <code>Ctrl+Alt+F1</code> through <code>Ctrl+Alt+F4</code>. Each terminal keeps its own current drive, working directory, and screen buffer.</p>
+<h2 id="power">1.3 Safe Reboot &amp; Shutdown</h2>
+<p>Always shut down cleanly using <code>SHUTDOWN</code> or <code>REBOOT</code> so BFFS flushes disk caches and marks the session clean:</p>
+<ul>
+  <li><code>SHUTDOWN</code> &mdash; Flushes ATA caches and powers off via APM/ACPI.</li>
+  <li><code>REBOOT</code> &mdash; Flushes caches and performs a clean warm reset.</li>
+</ul>
+<p>If power is lost unexpectedly, BF64 Atlas detects the dirty shutdown flag on the next boot and shows an informational recovery screen. See <a href="SETUP">Ch 8: Setup &amp; Recovery</a>.</p>
+<hr>
+<p><a href="INDEX">&larr; Home</a> | <a href="ARCH">Next: Ch 2: OS Architecture &rarr;</a></p>
+</body></html>

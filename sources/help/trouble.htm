@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 19: Troubleshooting &amp; FAQ</title></head>
+<body>
+<h1>Ch 19: Troubleshooting &amp; FAQ</h1>
+<p><a href="CONVERT">&larr; Ch 18</a> | <a href="#faults">Fault Codes</a> | <a href="#hangs">Freezes</a> | <a href="#disk">Disk &amp; Files</a> | <a href="INDEX">Home &rarr;</a></p>
+<hr>
+<h2 id="faults">19.1 Understanding Fault Screens</h2>
+<p>If an application crashes, BF64 Atlas restores 80&times;25 text mode and shows a neutral Fault screen with the CPU exception vector, instruction pointer (<code>EIP</code>), and fault address (<code>CR2</code>):</p>
+<table>
+  <tr><th>Vector</th><th>Exception</th><th>Common Cause</th></tr>
+  <tr><td><code>0x00</code></td><td><code>#DE</code> Divide Error</td><td>Integer division or modulo by zero</td></tr>
+  <tr><td><code>0x06</code></td><td><code>#UD</code> Invalid Opcode</td><td>Corrupted binary or stack overflow jumping to bad code</td></tr>
+  <tr><td><code>0x0D</code></td><td><code>#GP</code> General Protection</td><td>Invalid segment or privileged instruction in user code</td></tr>
+  <tr><td><code>0x0E</code></td><td><code>#PF</code> Page / Memory Fault</td><td>Null or out-of-bounds pointer dereference (see <code>CR2</code>)</td></tr>
+</table>
+<p>Press <b>ENTER</b> or <b>ESC</b> to return safely to the terminal. All memory owned by the faulted task is automatically freed.</p>
+<h2 id="hangs">19.2 Unresponsive Application Dialog</h2>
+<p>If a BASIC or user program enters an infinite loop without printing to the screen or checking keyboard input, the OS Watchdog displays <b>APPLICATION NOT RESPONDING</b> after 5 seconds:</p>
+<ul>
+  <li>Press <b>T</b> or <b>ENTER</b> to terminate the hung task and reclaim its RAM.</li>
+  <li>Press <b>W</b> or <b>ESC</b> to grant another 5 seconds if the program is doing heavy computation.</li>
+</ul>
+<h2 id="disk">19.3 Common File &amp; Help Issues</h2>
+<ul>
+  <li><b><code>error: permission denied (system file)</code></b> &mdash; Target has <code>SYS</code> ownership. Use <code>SYSTEM &lt;cmd&gt;</code> only if you intend to modify system files.</li>
+  <li><b><code>error: volume is read-only (SW-RO)</code></b> &mdash; Run <code>VOL C: RW</code> (or <code>SYSTEM VOL C: RW</code>) to re-enable writes.</li>
+  <li><b><code>error: file is in use</code></b> &mdash; Close the running app or terminate it via <a href="TASK">TASK.SYS</a> first.</li>
+  <li><b>Help opens Offline Quick Reference</b> &mdash; <code>C:\SYSTEM\HELP\ATLAS.HLP</code> is missing or damaged. Boot the Setup floppy and run <b>Selective Repair</b> to restore it without affecting your files.</li>
+</ul>
+<hr>
+<p><a href="CONVERT">&larr; Ch 18: BFFS Migration</a> | <a href="INDEX">Back to Home (INDEX) &rarr;</a></p>
+</body></html>

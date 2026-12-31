@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 9: Brainfuck Runtime (BF.SYS)</title></head>
+<body>
+<h1>Ch 9: Brainfuck Runtime (BF.SYS)</h1>
+<p><a href="SETUP">&larr; Ch 8</a> | <a href="#usage">Usage</a> | <a href="#lang">Language</a> | <a href="#cache">.BFC Cache</a> | <a href="BASIC">Next: Ch 10 &rarr;</a></p>
+<hr>
+<h2 id="usage">9.1 Launching BF.SYS</h2>
+<pre>BF                   ; Open the interactive Brainfuck TUI IDE
+BF HELLO.BF          ; Execute a .BF program directly
+BF RUN HELLO.BF      ; Execute with .BFC bytecode caching
+BG CALC.BF           ; Run a .BF script in the background</pre>
+<h2 id="lang">9.2 Language &amp; Execution Model</h2>
+<p><b>BF.SYS</b> implements standard 8-command Brainfuck on a <b>32 KB circular byte tape</b> (cells wrap modulo 256; pointer wraps modulo 32,768):</p>
+<table>
+  <tr><th>Cmd</th><th>Operation</th><th>Cmd</th><th>Operation</th></tr>
+  <tr><td><code>&gt;</code></td><td>Increment tape pointer</td><td><code>&lt;</code></td><td>Decrement tape pointer</td></tr>
+  <tr><td><code>+</code></td><td>Increment byte at pointer</td><td><code>-</code></td><td>Decrement byte at pointer</td></tr>
+  <tr><td><code>.</code></td><td>Output ASCII byte to console</td><td><code>,</code></td><td>Read one byte from keyboard</td></tr>
+  <tr><td><code>[</code></td><td>Jump past <code>]</code> if cell == 0</td><td><code>]</code></td><td>Jump back to <code>[</code> if cell != 0</td></tr>
+</table>
+<p>Press <code>ESC</code> or <code>Ctrl+C</code> at any time during execution to break out of long loops safely.</p>
+<h2 id="cache">9.3 IR Optimizer &amp; .BFC Caching</h2>
+<ul>
+  <li><b>Run-Length &amp; Loop Folding:</b> Consecutive <code>+</code>/<code>-</code>/<code>&gt;</code>/<code>&lt;</code> are fused into single IR instructions, and idioms like <code>[-]</code> compile to a single zero-cell opcode.</li>
+  <li><b>.BFC Cache:</b> Compiled IR is cached beside the source as <code>&lt;NAME&gt;.BFC</code> with a source length + FNV-1a checksum. On read-only (<code>HW-RO</code>/<code>SW-RO</code>) volumes, caching is skipped gracefully and code runs from RAM.</li>
+  <li><b>TUI IDE Keys:</b> <code>F5</code> Run, <code>F2</code>/<code>Ctrl+S</code> Save, <code>F3</code>/<code>Ctrl+O</code> Open, <code>F1</code>/<code>Ctrl+E</code> Optimizer Mode, <code>ESC</code> Exit.</li>
+</ul>
+<hr>
+<p><a href="SETUP">&larr; Ch 8: Setup &amp; Recovery</a> | <a href="BASIC">Next: Ch 10: BASIC Interpreter &rarr;</a></p>
+</body></html>

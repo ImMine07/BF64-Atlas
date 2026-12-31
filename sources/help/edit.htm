@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 12: Text Editor (EDIT.SYS)</title></head>
+<body>
+<h1>Ch 12: Text Editor (EDIT.SYS)</h1>
+<p><a href="HTML">&larr; Ch 11</a> | <a href="#usage">Usage</a> | <a href="#keys">Shortcuts</a> | <a href="#safety">Safety</a> | <a href="FM">Next: Ch 13 &rarr;</a></p>
+<hr>
+<h2 id="usage">12.1 Overview &amp; Usage</h2>
+<p><b>EDIT.SYS</b> is a full-screen TUI text editor backed by dynamic <code>kheap</code> line buffers (supporting 200+ lines and large files limited only by available RAM). Multiple instances can run simultaneously in different Virtual Terminals.</p>
+<pre>EDIT                  ; Start a new empty document
+EDIT NOTES.TXT        ; Open or create NOTES.TXT
+EDIT C:\HTML\MY.HTM  ; Edit an HTML document</pre>
+<h2 id="keys">12.2 Keyboard Shortcuts</h2>
+<table>
+  <tr><th>Key</th><th>Action</th></tr>
+  <tr><td><b>Arrow / Home / End / PgUp / PgDn</b></td><td>Navigate cursor and viewport</td></tr>
+  <tr><td><b>Enter / Backspace / Delete / Tab</b></td><td>Split/join lines and edit text</td></tr>
+  <tr><td><b>F2</b> or <b>Ctrl+S</b></td><td>Save to current filename (prompts if untitled)</td></tr>
+  <tr><td><b>F5</b> or <b>Ctrl+A</b></td><td>Save As (write to a new filename/path)</td></tr>
+  <tr><td><b>F3</b> or <b>Ctrl+O</b></td><td>Open another file from disk</td></tr>
+  <tr><td><b>F4</b> or <b>Ctrl+N</b></td><td>Clear buffer and start a New Document</td></tr>
+  <tr><td><b>F1</b> or <b>Ctrl+T</b></td><td>Show Document Statistics (via <code>EDITSTAT.PAK</code>)</td></tr>
+  <tr><td><b>ESC</b> or <b>Ctrl+Q</b></td><td>Exit editor (prompts before discarding unsaved edits)</td></tr>
+</table>
+<h2 id="safety">12.3 Privilege &amp; Write-Protection Checks</h2>
+<p><code>EDIT.SYS</code> respects BFFS 3-tier permissions and <code>IN-USE</code> locks. Attempting to open a protected <code>SYSTEM</code> file without <code>SYSTEM EDIT</code> or an actively running <code>.SYS</code> module cancels immediately with a clear status notice.</p>
+<hr>
+<p><a href="HTML">&larr; Ch 11: HTML Viewer</a> | <a href="FM">Next: Ch 13: File Manager &rarr;</a></p>
+</body></html>

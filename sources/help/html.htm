@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 11: HTML Viewer (HTML.SYS)</title></head>
+<body>
+<h1>Ch 11: HTML Viewer (HTML.SYS)</h1>
+<p><a href="BASIC">&larr; Ch 10</a> | <a href="#usage">Usage</a> | <a href="#tags">Supported Tags</a> | <a href="#keys">Controls</a> | <a href="EDIT">Next: Ch 12 &rarr;</a></p>
+<hr>
+<h2 id="usage">11.1 Launching HTML.SYS</h2>
+<pre>HTML                      ; Open blank white page (about:blank)
+HTML C:\HTML\GUIDE.HTM   ; Open the installed sample guide
+HTML DEMO                 ; Open built-in @demo UTF-8 showcase</pre>
+<p><code>HTML.SYS</code> runs in <b>VGA Mode 12h (640&times;480, 16 colors)</b> using the kernel's VSync-synced double-buffered <code>vga12.pak</code> driver for flicker-free scrolling. On exit (or crash/KILL), 80&times;25 text mode is restored automatically.</p>
+<h2 id="tags">11.2 UTF-8 Decoding &amp; Tag Scaling</h2>
+<p><code>HTML.SYS</code> decodes UTF-8 (1&ndash;4 bytes, BOM-aware), HTML entities (<code>&amp;lt;</code>, <code>&amp;gt;</code>, <code>&amp;amp;</code>, <code>&amp;copy;</code>, <code>&amp;mdash;</code>, <code>&#x2713;</code>), and scales glyphs by heading tag:</p>
+<table>
+  <tr><th>Tag</th><th>Glyph Size</th><th>Visual Style</th></tr>
+  <tr><td><code>&lt;h1&gt;</code></td><td>24&times;48 px (3&times;)</td><td>Bold Navy</td></tr>
+  <tr><td><code>&lt;h2&gt;</code></td><td>16&times;32 px (2&times;)</td><td>Bold Navy</td></tr>
+  <tr><td><code>&lt;h3&gt;</code></td><td>12&times;24 px (1.5&times;)</td><td>Bold Teal</td></tr>
+  <tr><td><code>&lt;h4&gt;</code> / <code>&lt;p&gt;</code></td><td>8&times;16 px (1&times;)</td><td>Standard body text</td></tr>
+  <tr><td><code>&lt;h5&gt;</code> / <code>&lt;h6&gt;</code> / <code>&lt;small&gt;</code></td><td>8&times;8 px</td><td>Compact caption / subhead</td></tr>
+</table>
+<p>Also supported: <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;code&gt;</code>, <code>&lt;pre&gt;</code>, <code>&lt;blockquote&gt;</code>, <code>&lt;hr&gt;</code>, <code>&lt;ul&gt;</code>/<code>&lt;ol&gt;</code>/<code>&lt;li&gt;</code>, <code>&lt;table&gt;</code>/<code>&lt;tr&gt;</code>/<code>&lt;th&gt;</code>/<code>&lt;td&gt;</code>, <code>&lt;a href="..."&gt;</code>, and <code>id="..."</code> anchors.</p>
+<h2 id="keys">11.3 Keyboard &amp; Mouse Controls</h2>
+<ul>
+  <li><b>Up / Down / PgUp / PgDn / Home / End / Mouse Wheel</b> &mdash; Smoothly scroll document</li>
+  <li><b>Tab / Enter / Left-Click</b> &mdash; Select &amp; follow hyperlinks (local <code>.HTM</code> files or <code>#anchors</code>)</li>
+  <li><b>Backspace / Right-Click</b> &mdash; Navigate back in page history</li>
+  <li><b>F1</b> &mdash; Document Properties; <b>F3</b> &mdash; Open File dialog; <b>ESC</b> &mdash; Exit</li>
+</ul>
+<hr>
+<p><a href="BASIC">&larr; Ch 10: BASIC Interpreter</a> | <a href="EDIT">Next: Ch 12: Text Editor &rarr;</a></p>
+</body></html>
