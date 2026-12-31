@@ -1,0 +1,92 @@
+# BF64 Atlas — 3-Layer Module & Hybrid `.pak` Architecture
+
+> **Release**: `BF64 Atlas (Build 2026.00107)` · **Architecture**: IA-32 32-Bit Flat Protected Mode
+
+## 1. 3-Layer Modular Architecture (`SYS1` ABI v2)
+
+```text
+Layer 1: C:\SYSTEM\KERNEL.SYS (@ 0x00100000+, up to 14 MB high-RAM via Unreal Mode Stage 2)
+  - E820 Dynamic Heap (kheap up to ~3.5 GB) + 32-bit IDT (Tier 1 Fault / Tier 2 Panic)
+  - 250 Hz Stride Scheduler + TASK_WAIT/HLT Idle Power Saving + OS Watchdog + BG_CACHE
+  - Drivers: 4-VT VGA Text, Mode 13h (vga256), Mode 12h (vga12), PS/2 Kbd & Mouse (IRQ 12), IDE/AHCI/FDC, BFFS v1
+  - Hybrid PAK Registry (@ 0x00000600, 12 static packs + relocatable dynamic PAK1)
+        │
+        ▼
+Layer 2: C:\SYSTEM\OS.SYS (TID 1, PRIV_SYSTEM, @ 0x0003C000)
+  - Owns VT1..VT4 interactive shells: C:\SYSTEM\TERMINAL.SYS (TERM#1..#4, @ 0x00040000)
+  - Brokers tools, PAKs, VOL, APPS.DB, Watchdog & power control via OsServiceApi
+  - Automatically reboots on unexpected exit and reports abnormal shutdowns on next boot
+        │
+        ▼
+Layer 3: C:\TOOL\*.SYS & C:\APPS\* (Relocatable R_386_32 SYS1 / BF64APP1 in kheap)
+  - FM.SYS, TASK.SYS, BASIC.SYS, HTML.SYS, HELP.SYS (+ ATLAS.HLP), EDIT.SYS, BF.SYS,
+    SETTINGS.SYS, FORMAT.SYS, DEFRAG.SYS, CONVERT.SYS
+```
+
+---
+
+## 2. 32-Bit Flat Memory Map
+
+| Address Range | Size | Purpose |
+| :--- | ---: | :--- |
+| `0x00000500` | 20 B | `BootInfo` (boot drive, conv/ext RAM, E820 usable RAM base/size) |
+| `0x00000600` | 52 B | **`BF64PakRegistry`** (fixed dynamic lookup, loader & `refcnt` table) |
+| `0x00001000` | 512 B | FDC ISA DMA Ch2 bounce buffer |
+| `0x00006000` | <= 1 KB | 32→16-bit Real Mode trampoline (`rm16_tramp.S`: `bf64exec`, BIOS APM, BIOS `INT 10h` VGA mode switch) |
+| `0x00007C00` | 512 B | Boot sector / Dual-mode MBR / `bf64exec` chainload target |
+| `0x00007E00` | 2 KB (4 secs) | Stage 2 (`stage2.S`: `[Real Mode Check]`, E820 probe, Unreal Mode kernel loader, GDT + PM32 switch) |
+| `0x0003C000..0x0003FFFF` | 16 KB | `OS.SYS` fixed slot |
+| `0x00040000..0x0004BFFF` | 48 KB | `TERMINAL.SYS` fixed slot |
+| `0x0004C000..0x00057FFF` | 48 KB | `BF.SYS` fixed slot |
+| `0x00058000..0x00067FFF` | 64 KB | Legacy non-relocatable dynamic `.pak` pool (`PAK_DYN_BASE`) |
+| `0x00068000..0x00083FFF` | 112 KB | Legacy non-relocatable `BF64APP` slot (`APP_LOAD_ADDR`) |
+| `0x000A0000..0x000AFFFF` | 64 KB | VGA Graphics Window (Mode 13h linear / Mode 12h 4-plane) |
+| `0x000B8000..0x000B8FFF` | 4 KB | VGA 80×25 Color Text Framebuffer |
+| `0x00100000..__bss_end` | up to 14 MB | **`KERNEL.SYS`** (high-RAM flat kernel + `BFVR` stamp + static `pak/bf64_paks.a`) |
+| `align4K(__bss_end)..E820 top` | up to ~3.5 GB | **`kheap`** dynamic allocator (32 KB task stacks, relocatable `SYS1`/`BF64APP1`/`PAK1`, VGA backbuffers, application buffers; 15–16 MB ISA & PCI MMIO holes protected) |
+
+---
+
+## 3. Hybrid `.pak` Module System
+
+### A. Kernel Static Packs (12 Packs Exported at `0x00000600`)
+Compiled into `pak/bf64_paks.a` and kernel objects with zero internal call overhead, while dynamically exported to all `SYS1` / `BF64APP1` modules via `BF64PakRegistry`:
+
+- `tui.pak` — TUI dialogs, menus, 100-step half-block progress bars with live activity indicator & heartbeat
+- `vga.pak` — 4-VT virtualized 80×25 text console output & cursor control
+- `vga256.pak` — Kernel-owned VGA Mode 13h (`320×200×256`) double-buffered graphics + DAC
+- `vga12.pak` — Kernel-owned VGA Mode 12h (`640×480×16`) planar driver with 16-scanline band-interleaved dirty blit
+- `kbd.pak` — 8-slot keyboard ring, Break-code queue purge, held-key suppression & `Ctrl+Alt+Del`
+- `mouse.pak` — PS/2 Mouse (`IRQ 12`, 3-byte + 4-byte IntelliMouse wheel, 10×14 Mode 12h arrow cursor)
+- `memstr.pak` — Memory/string utilities & safe string builder (`pak_sb_*`)
+- `fs.pak` — Drive letter mapping & raw block/sector read
+- `timing.pak` — PIT Ch2 calibrated millisecond delay (`k_delay_ms`)
+- `endian.pak` — Little-endian 16/32-bit read/write
+- `bfutil.pak` — Brainfuck operator predicates & `,` input helper
+- `kheap.pak` — `alloc`, `zalloc`, `realloc`, `free`, `free_by_owner`, `stats`, `owner_bytes`
+
+### B. Relocatable Dynamic Packs (`PAK1` DLLs) & `C:\SYSTEM\PAK\`
+Standalone binaries built with `apps/dynpak.ld` (`--emit-relocs`, `load_addr = 0`) and patched with `tools/build_img.py patch-pak`.
+Loaded into `kheap` via `reg->load_sys_pak(name)` or `reg->load_disk(...)` with `acquire`/`release` reference counting (`IN-USE` protected):
+- `PAKS` — List all `[STATIC]` and `[DYNAMIC]` packs with load address, ABI version & `refcnt`
+- `PAKS LOAD <name>` — Load dynamic `.pak` from `C:\SYSTEM\PAK\`
+- `PAKS UNLOAD <name>` / `PAKS CLEAR` — Unload unreferenced dynamic `.pak` DLLs
+
+### C. Relocatable External 32-bit Applications (`bf64app1`) & `APPS.DB`
+Standalone 32-bit Protected Mode binaries built with `apps/app.ld` (`--emit-relocs`, `load_addr = 0`) and packaged onto a 1.44 MB floppy via `tools/build_img.py app-img`.
+- Multiple instances run concurrently across virtual terminals (`Alt+F1..F4`) in isolated `kheap` allocations.
+- Installable into `C:\APPS\<NAME>\` and registered in `C:\SYSTEM\APPS.DB` via `INSTALL <X:|PATH>`.
+- Bundled disk utilities: `apps/bf64_edit.img` (+ `apps/editstat.pak.bin`), `apps/bf64_panic.img`.
+
+---
+
+## 4. Build & Verification Commands
+
+```bash
+make -C sources rebuild && make -C sources verify && make -C sources check && make -C sources test
+```
+
+Outputs:
+- `sources/bf64_pm32.img` — 1.44 MB BF64 Atlas Setup & Boot Floppy (`ATLS[0..16]`)
+- `sources/apps/bf64_edit.img` — 1.44 MB relocatable 32-bit Text Editor disk (`editstat.pak` bundled at LBA 64)
+- `sources/apps/bf64_panic.img` — 1.44 MB relocatable 32-bit Exception & Memory Diagnostic disk

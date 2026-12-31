@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 10: BASIC Interpreter (BASIC.SYS)</title></head>
+<body>
+<h1>Ch 10: BASIC Interpreter (BASIC.SYS)</h1>
+<p><a href="BF">&larr; Ch 9</a> | <a href="#cli">CLI &amp; IDE</a> | <a href="#lang">Language</a> | <a href="#gfx">Graphics &amp; Sound</a> | <a href="#mem">Memory &amp; .BSC</a> | <a href="HTML">Next: Ch 11 &rarr;</a></p>
+<hr>
+<h2 id="cli">10.1 Command Line &amp; IDE</h2>
+<pre>BASIC                 ; Open the full-screen BASIC TUI IDE
+BASIC GAME.BAS        ; Compile &amp; execute GAME.BAS
+BASIC CHECK GAME.BAS  ; Syntax check + Pre-flight Est. RAM report</pre>
+<p><b>IDE Shortcuts:</b> <code>F1</code> Help (this chapter), <code>F4</code> Syntax Check, <code>F5</code> Run Program, <code>F6</code> Execution Mode (Classic vs Optimize+.BSC), <code>Ctrl+S</code> Save, <code>Ctrl+O</code> Open, <code>ESC</code> Exit.</p>
+<h2 id="lang">10.2 Dual QBasic 1.1 + C64 BASIC v2 Syntax</h2>
+<ul>
+  <li><b>Variables &amp; Types:</b> <code>INTEGER</code> (<code>%</code>), <code>SINGLE</code> (<code>!</code>), <code>STRING</code> (<code>$</code>), user-defined <code>TYPE...END TYPE</code>, multi-dimensional <code>DIM</code>/<code>REDIM</code> arrays with <code>OPTION BASE</code> &amp; <code>lo TO hi</code> bounds, <code>STATIC</code> locals.</li>
+  <li><b>Control Flow:</b> Optional line numbers, labels (<code>Main:</code>), <code>IF/THEN/ELSEIF/ELSE/END IF</code>, <code>FOR/NEXT</code>, <code>WHILE/WEND</code>, <code>DO/LOOP</code>, <code>SELECT CASE</code>, <code>GOTO</code>/<code>GOSUB</code>, <code>SUB</code>/<code>FUNCTION</code> with <code>SHARED</code>/<code>BYVAL</code>/<code>BYREF</code>.</li>
+  <li><b>C64 Compatibility:</b> <code>?</code> shorthand for <code>PRINT</code>, <code>GET A$</code>, <code>DATA</code>/<code>READ</code>/<code>RESTORE</code>, <code>TI</code>/<code>TI$</code>, and a <b>sandboxed 64 KB virtual <code>PEEK</code>/<code>POKE</code> RAM</b> (<code>$0400</code> screen, <code>$D800</code> color, <code>$D020/$D021</code> border/bg) that never touches real kernel memory.</li>
+  <li><b>File I/O:</b> <code>OPEN</code> (<code>INPUT</code>/<code>OUTPUT</code>/<code>APPEND</code>/<code>RANDOM</code>/<code>BINARY</code>), <code>PRINT #</code>, <code>INPUT #</code>, <code>LINE INPUT #</code>, <code>GET #</code>, <code>PUT #</code>, <code>CLOSE</code>, <code>EOF()</code>, <code>FREEFILE</code>, <code>KILL</code>.</li>
+</ul>
+<h2 id="gfx">10.3 VGA Graphics, Input &amp; Sound</h2>
+<table>
+  <tr><th>Mode</th><th>Resolution &amp; Colors</th><th>Notes</th></tr>
+  <tr><td><code>SCREEN 0</code></td><td>80&times;25 Text (16 colors)</td><td><code>LOCATE</code>, <code>COLOR</code>, <code>CLS</code>, <code>PRINT</code></td></tr>
+  <tr><td><code>SCREEN 12</code></td><td>640&times;480 (16 colors)</td><td>High-resolution planar VGA</td></tr>
+  <tr><td><code>SCREEN 13</code></td><td>320&times;200 (256 colors)</td><td>Fast linear framebuffer; <code>SCREEN 13, 1</code> enables double-buffering + VSync <code>FLIP</code></td></tr>
+</table>
+<ul>
+  <li><b>Drawing:</b> <code>PSET</code>, <code>PRESET</code>, <code>LINE</code> (<code>B</code>/<code>BF</code>), <code>CIRCLE</code>, <code>PAINT</code>, <code>WINDOW</code>, <code>VIEW</code>, <code>PMAP</code>, <code>POINT</code>, <code>PALETTE</code>, <code>STEP</code> relative coords.</li>
+  <li><b>Input &amp; Timing:</b> <code>INKEY$</code>, <code>KEYHIT</code>, <code>INPUT$</code>, <code>SLEEP</code>, <code>TIMER</code>, <code>WAIT &amp;H3DA, 8</code>. Input waits in VGA mode automatically send OS Watchdog heartbeats so games never trigger false hangs.</li>
+  <li><b>Audio:</b> <code>SOUND freq, duration</code> and <code>BEEP</code> via the PC speaker PIT channel 2.</li>
+</ul>
+<h2 id="mem">10.4 Memory Estimator, Arena &amp; .BSC Cache</h2>
+<ul>
+  <li><b>Pre-Flight RAM Check:</b> Before executing, <code>BASIC.SYS</code> estimates bytecode, array, string, and stack needs against free <code>kheap</code> while reserving <b>256 KB</b> for the OS. The expandable arena grows dynamically on demand.</li>
+  <li><b>.BSC v6 Bytecode Cache:</b> In <code>[Optimize + .BSC]</code> mode, compiled bytecode is saved next to the <code>.BAS</code> file for instant repeat launches.</li>
+</ul>
+<hr>
+<p><a href="BF">&larr; Ch 9: Brainfuck</a> | <a href="HTML">Next: Ch 11: HTML Viewer &rarr;</a></p>
+</body></html>

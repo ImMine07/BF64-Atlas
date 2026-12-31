@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 7: Multitasking &amp; Virtual Terminals</title></head>
+<body>
+<h1>Ch 7: Multitasking &amp; VTs</h1>
+<p><a href="APPS">&larr; Ch 6</a> | <a href="#vt">4 VTs</a> | <a href="#bg">Background Tasks</a> | <a href="#mem">Memory &amp; Watchdog</a> | <a href="SETUP">Next: Ch 8 &rarr;</a></p>
+<hr>
+<h2 id="vt">7.1 Four Independent Virtual Terminals</h2>
+<p>BF64 Atlas provides four full 80&times;25 Virtual Terminals (<code>VT1</code>&ndash;<code>VT4</code>) switched instantaneously via:</p>
+<ul>
+  <li><code>Ctrl+Alt+F1</code> &mdash; Virtual Terminal 1 (boot default)</li>
+  <li><code>Ctrl+Alt+F2</code> &mdash; Virtual Terminal 2 (lazy-spawned on first switch)</li>
+  <li><code>Ctrl+Alt+F3</code> &mdash; Virtual Terminal 3</li>
+  <li><code>Ctrl+Alt+F4</code> &mdash; Virtual Terminal 4</li>
+</ul>
+<p>Each VT maintains its own <code>TERMINAL.SYS</code> task, active drive, working directory, and screen buffer. You can edit code on VT1, run a BASIC program on VT2, and monitor CPU/RAM in <code>TASK.SYS</code> on VT3 simultaneously.</p>
+<h2 id="bg">7.2 Preemptive Scheduling &amp; Background Tasks</h2>
+<p>The kernel runs a <b>250 Hz Stride (vruntime)</b> fair preemptive scheduler driven by PIT <b>IRQ 0</b> (4 ms slices, 6:4:1 priority weighting), automatically halting the CPU (<code>HLT</code>) whenever all tasks are idle.</p>
+<pre>BG PRIME.BF           ; Run PRIME.BF in the background
+TASK LIST             ; Show all active tasks and their TIDs
+KILL 5                ; Terminate user task TID 5 and free its RAM</pre>
+<p>Background tasks run silently without stealing your foreground terminal. If a background task faults, a single concise notice is logged and its resources are reclaimed automatically.</p>
+<h2 id="mem">7.3 Per-TID Memory Ownership &amp; Watchdog</h2>
+<ul>
+  <li><b>Zero-Leak Cleanup:</b> Every <code>kalloc</code>/<code>krealloc</code> call tags blocks with the owning <code>TID</code>. When a program exits, crashes, or is terminated via <code>KILL</code> / <a href="TASK">TASK.SYS</a>, <code>kfree_by_owner(tid)</code> reclaims 100% of its heap and code memory.</li>
+  <li><b>Responsiveness Watchdog:</b> Screen writes (text, Mode 13h, Mode 12h), input polling (<code>INKEY$</code>/<code>KEYHIT</code>/<code>getkey</code>), and explicit yields send heartbeats to the scheduler. If a foreground app freezes for 5 seconds with no heartbeat, the OS prompts to <b>Terminate</b> or <b>Wait (+5s)</b>.</li>
+</ul>
+<hr>
+<p><a href="APPS">&larr; Ch 6: Apps &amp; Packages</a> | <a href="SETUP">Next: Ch 8: Setup &amp; Recovery &rarr;</a></p>
+</body></html>

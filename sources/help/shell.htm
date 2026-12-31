@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 5: Atlas Shell &amp; Commands</title></head>
+<body>
+<h1>Ch 5: Atlas Shell (TERMINAL.SYS)</h1>
+<p><a href="FILESYS">&larr; Ch 4</a> | <a href="#fs">Files</a> | <a href="#tools">Tools</a> | <a href="#sys">System</a> | <a href="APPS">Next: Ch 6 &rarr;</a></p>
+<hr>
+<h2 id="fs">5.1 Filesystem &amp; Directory Commands</h2>
+<table>
+  <tr><th>Command</th><th>Syntax &amp; Behavior</th></tr>
+  <tr><td><code>DIR</code></td><td><code>DIR [path|X:]</code> &mdash; List entries as <code>NAME | EXT | OWNER | SIZE</code></td></tr>
+  <tr><td><code>CD</code></td><td><code>CD &lt;dir&gt;</code>, <code>CD ..</code>, <code>CD \</code> &mdash; Change working directory</td></tr>
+  <tr><td><code>X:</code></td><td><code>A:</code>, <code>C:</code>, <code>D:</code> &mdash; Switch active drive letter</td></tr>
+  <tr><td><code>MKDIR</code> / <code>RMDIR</code></td><td>Create or remove an empty BFFS directory</td></tr>
+  <tr><td><code>DEL</code></td><td><code>DEL &lt;file&gt;</code> &mdash; Delete file (blocks KERN/SYS/IN-USE/RO)</td></tr>
+  <tr><td><code>REN</code></td><td><code>REN &lt;old&gt; &lt;new&gt;</code> &mdash; Rename a file in the current directory</td></tr>
+  <tr><td><code>TYPE</code></td><td><code>TYPE &lt;file&gt;</code> &mdash; Print text file contents to the terminal</td></tr>
+  <tr><td><code>VOL</code></td><td><code>VOL [X:] [RO [/T]|RW]</code> &mdash; Inspect or toggle SW-RO protection</td></tr>
+</table>
+<h2 id="tools">5.2 Built-in Tools &amp; Viewers</h2>
+<ul>
+  <li><code>HELP [TOPIC]</code> &mdash; Open HTML Help Center (<code>HELP BASIC</code>, <code>HELP SHELL</code>, etc.)</li>
+  <li><code>BF [file.bf]</code> &mdash; Launch <a href="BF">Brainfuck IDE</a> or run a <code>.BF</code> script</li>
+  <li><code>BASIC [file.bas]</code> &mdash; Launch <a href="BASIC">BASIC IDE</a>, run <code>.BAS</code>, or <code>BASIC CHECK</code></li>
+  <li><code>HTML [file.htm|DEMO]</code> &mdash; Open <a href="HTML">HTML Viewer</a> (blank canvas if no args)</li>
+  <li><code>EDIT [file]</code> &mdash; Open <a href="EDIT">Text Editor</a></li>
+  <li><code>FM [path]</code> &mdash; Open <a href="FM">File Manager</a></li>
+  <li><code>TASK [LIST]</code> &mdash; Open <a href="TASK">Task Manager</a> or print task list</li>
+  <li><code>SETTINGS</code> / <code>CONFIG</code> &mdash; Open <a href="SETTINGS">System Settings</a></li>
+  <li><code>FORMAT [X:]</code>, <code>DEFRAG [X:]</code>, <code>CONVERT [X:]</code> &mdash; Disk utilities</li>
+</ul>
+<h2 id="sys">5.3 Multitasking, Packages &amp; System Commands</h2>
+<table>
+  <tr><th>Command</th><th>Description</th></tr>
+  <tr><td><code>BG &lt;cmd&gt;</code></td><td>Launch a task in the background (e.g. <code>BG CALC.BF</code>)</td></tr>
+  <tr><td><code>TASKS</code> / <code>KILL &lt;tid&gt;</code></td><td>List active tasks / terminate a task by TID</td></tr>
+  <tr><td><code>APP LIST</code> / <code>APP INFO &lt;name&gt;</code></td><td>Query installed applications in <code>APPS.DB</code></td></tr>
+  <tr><td><code>INSTALL</code> / <code>UNINSTALL</code></td><td>Install from floppy/file or remove user app</td></tr>
+  <tr><td><code>RUN &lt;X:&gt;</code></td><td>Run external <code>bf64app</code> or chainload 16-bit <code>bf64exec</code> media</td></tr>
+  <tr><td><code>SYSTEM &lt;cmd&gt;</code></td><td>Run one command with temporary <code>SYS</code> privilege</td></tr>
+  <tr><td><code>MEM</code> / <code>PAKS</code> / <code>VER</code> / <code>CLS</code></td><td>Heap stats, loaded PAK1 modules, OS build, clear screen</td></tr>
+  <tr><td><code>REBOOT</code> / <code>SHUTDOWN</code></td><td>Flush caches and restart or power off cleanly</td></tr>
+</table>
+<blockquote><b>Terminal Conventions:</b> Errors always use concise lowercase prefixes (<code>error: file not found</code>, <code>error: permission denied</code>, <code>^C (interrupted)</code>). Press <code>ESC</code> or <code>Ctrl+C</code> to interrupt running console commands.</blockquote>
+<hr>
+<p><a href="FILESYS">&larr; Ch 4: BFFS Filesystem</a> | <a href="APPS">Next: Ch 6: Apps &amp; Packages &rarr;</a></p>
+</body></html>

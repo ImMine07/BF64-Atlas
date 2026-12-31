@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 18: BFFS Migration (CONVERT.SYS)</title></head>
+<body>
+<h1>Ch 18: BFFS Migration (CONVERT.SYS)</h1>
+<p><a href="DEFRAG">&larr; Ch 17</a> | <a href="#steps">Migration Steps</a> | <a href="#usage">Usage</a> | <a href="TROUBLE">Next: Ch 19 &rarr;</a></p>
+<hr>
+<h2 id="steps">18.1 Converting Legacy BF64FS to Unified BFFS</h2>
+<p><b>CONVERT.SYS</b> upgrades legacy <b>BF64FS (v1/v2)</b> floppy or hard disk volumes in-place to <b>Unified BFFS (BF64 Atlas)</b> without losing user files:</p>
+<ol>
+  <li><b>Scan &amp; Stage:</b> Reads every active BF64FS slot into dynamically allocated <code>kheap</code> buffers.</li>
+  <li><b>Re-Format:</b> Writes a clean Unified BFFS superblock, cluster allocation table, and root directory (unifying legacy 2-partition HDDs when requested).</li>
+  <li><b>Restore:</b> Writes all staged user files back into the new BFFS volume and flushes disk caches.</li>
+</ol>
+<h2 id="usage">18.2 Usage</h2>
+<pre>CONVERT         ; Open interactive drive selector
+CONVERT D:      ; Preselect legacy BF64FS drive D:</pre>
+<blockquote><b>Tip:</b> For system hard disk upgrades from BF64 v2.x, you can also boot the BF64 Atlas Setup disk and choose <b>Migrate + Upgrade</b> in <a href="SETUP">SETUP.SYS</a>.</blockquote>
+<hr>
+<p><a href="DEFRAG">&larr; Ch 17: Disk Defragmenter</a> | <a href="TROUBLE">Next: Ch 19: Troubleshooting &rarr;</a></p>
+</body></html>

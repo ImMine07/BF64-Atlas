@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 13: File Manager (FM.SYS)</title></head>
+<body>
+<h1>Ch 13: File Manager (FM.SYS)</h1>
+<p><a href="EDIT">&larr; Ch 12</a> | <a href="#nav">Navigation</a> | <a href="#ops">File Ops</a> | <a href="#open">Open-With</a> | <a href="TASK">Next: Ch 14 &rarr;</a></p>
+<hr>
+<h2 id="nav">13.1 Computer Drive View &amp; Browsing</h2>
+<p><b>FM.SYS</b> lets you browse all detected floppy and hard drives visually without memorizing paths. Start it with <code>FM</code> or <code>FM C:\HTML</code>.</p>
+<ul>
+  <li>Press <b>Left</b> or <b>Backspace</b> at the root of a drive to enter the <b>Computer Drive View</b> listing <code>A:</code>, <code>B:</code>, <code>C:</code>, etc. with filesystem type, size, and RO status.</li>
+  <li>Press <b>Right</b> or <b>Enter</b> on a BFFS drive or folder to open it; press <b>Enter</b> on a <code>bf64app</code> or <code>bf64exec</code> disk to launch it directly.</li>
+</ul>
+<h2 id="ops">13.2 File Operations &amp; Shortcuts</h2>
+<table>
+  <tr><th>Key</th><th>Action</th></tr>
+  <tr><td><b>Up / Down / PgUp / PgDn / Home / End</b></td><td>Move selection cursor</td></tr>
+  <tr><td><b>Enter / Right</b></td><td>Open folder or launch file via <code>APPS.DB</code></td></tr>
+  <tr><td><b>Backspace / Left</b></td><td>Go to parent directory (or Drive View)</td></tr>
+  <tr><td><b>F1</b></td><td>Open this File Manager Help chapter</td></tr>
+  <tr><td><b>N / F7</b></td><td>Create new directory (<code>MKDIR</code>)</td></tr>
+  <tr><td><b>R / F2</b></td><td>Rename selected file</td></tr>
+  <tr><td><b>Del</b></td><td>Delete selected file or empty directory (with confirmation)</td></tr>
+  <tr><td><b>ESC / Ctrl+Q</b></td><td>Exit File Manager</td></tr>
+</table>
+<h2 id="open">13.3 APPS.DB Open-With Integration</h2>
+<p>Selecting a file and pressing <b>Enter</b> automatically launches its registered handler (<code>.BF</code> &rarr; <code>BF.SYS</code>, <code>.BAS</code> &rarr; <code>BASIC.SYS</code>, <code>.HTM</code> &rarr; <code>HTML.SYS</code>, <code>.TXT</code> &rarr; <code>EDIT.SYS</code>, <code>.HLP</code> &rarr; <code>HELP.SYS</code>). When the launched tool exits, you return immediately to <code>FM.SYS</code>.</p>
+<hr>
+<p><a href="EDIT">&larr; Ch 12: Text Editor</a> | <a href="TASK">Next: Ch 14: Task Manager &rarr;</a></p>
+</body></html>

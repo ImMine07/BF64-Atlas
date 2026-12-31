@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BF64 Atlas - BFFS v1 .IMG Builder</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-5xl mx-auto p-4 sm:p-6 space-y-4">
+
+    <!-- Header -->
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div>
+        <h1 class="text-lg font-semibold tracking-tight text-[var(--foreground)]">BF64 Atlas — BFFS v1 .IMG 생성 도구</h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+          4 KB 클러스터 · 24.8 파일명 · 중첩 폴더 · 기존 BFFS .IMG 열기/수정 및 즉시 다운로드
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">
+          기존 .IMG 열기
+          <input id="openImgInput" type="file" accept=".img,.bin,.flp,.ima" class="hidden" />
+        </label>
+        <button id="buildBtn" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90">
+          .IMG 생성 및 다운로드
+        </button>
+      </div>
+    </div>
+
+    <!-- Disk Settings & Geometry -->
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <div class="md:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-3">
+        <div class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">디스크 설정</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <label class="space-y-1 block">
+            <span class="text-[var(--muted-foreground)]">디스크 프리셋 / 용량</span>
+            <select id="presetSelect" class="w-full px-2.5 py-1.5 rounded-md bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)]">
+              <option value="floppy" selected>1.44 MB 플로피 (2,880 섹터 · A:/B:)</option>
+              <option value="4">4 MB 데이터 디스크 (8,192 섹터)</option>
+              <option value="8">8 MB 데이터 디스크 (16,384 섹터)</option>
+              <option value="16">16 MB 데이터 디스크 (32,768 섹터)</option>
+              <option value="32">32 MB 데이터 디스크 (65,536 섹터)</option>
+              <option value="custom">사용자 지정 (MB)</option>
+            </select>
+          </label>
+          <label class="space-y-1 block">
+            <span class="text-[var(--muted-foreground)]">출력 파일명</span>
+            <input id="outNameInput" type="text" value="bf64_bffs.img" class="w-full px-2.5 py-1.5 rounded-md bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] font-mono" />
+          </label>
+          <label id="customMbWrap" class="space-y-1 hidden">
+            <span class="text-[var(--muted-foreground)]">사용자 지정 용량 (1 ~ 128 MB)</span>
+            <input id="customMbInput" type="number" min="1" max="128" value="4" class="w-full px-2.5 py-1.5 rounded-md bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] font-mono" />
+          </label>
+          <label class="space-y-1 block">
+            <span class="text-[var(--muted-foreground)]">볼륨 라벨 (최대 24자)</span>
+            <input id="volLabelInput" type="text" maxlength="24" value="BF64 ATLAS DATA DISK" class="w-full px-2.5 py-1.5 rounded-md bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] font-mono uppercase" />
+          </label>
+          <label class="flex items-center gap-2 pt-4 select-none cursor-pointer">
+            <input id="roCheck" type="checkbox" class="accent-[var(--primary)]" />
+            <span class="text-[var(--foreground)]">SW-RO (읽기 전용 볼륨 플래그 `0x02`)</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Geometry Readout -->
+      <div class="md:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">BFFS v1 지오메트리</span>
+          <span id="geomBadge" class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">READY</span>
+        </div>
+        <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs font-mono">
+          <div class="text-[var(--muted-foreground)]">Total Sectors</div>
+          <div id="gTotalSecs" class="text-right tabular-nums">-</div>
+          <div class="text-[var(--muted-foreground)]">FAT (LBA / Secs)</div>
+          <div id="gFat" class="text-right tabular-nums">-</div>
+          <div class="text-[var(--muted-foreground)]">DIR (LBA / Slots)</div>
+          <div id="gDir" class="text-right tabular-nums">-</div>
+          <div class="text-[var(--muted-foreground)]">DATA (LBA / Clust)</div>
+          <div id="gData" class="text-right tabular-nums">-</div>
+        </div>
+        <div class="space-y-1 pt-1">
+          <div class="flex justify-between text-xs">
+            <span class="text-[var(--muted-foreground)]">사용 공간 (4 KB 클러스터)</span>
+            <span id="usageText" class="font-mono tabular-nums">0 / 0 KB (0%)</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-[var(--background)] border border-[var(--border)] overflow-hidden">
+            <div id="usageBar" class="h-full bg-[var(--primary)] transition-all" style="width: 0%"></div>
+          </div>
+          <div id="slotText" class="text-xs text-[var(--muted-foreground)] font-mono">엔트리 슬롯: 0 / 0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- File Browser & Actions -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg overflow-hidden">
+      <!-- Toolbar -->
+      <div class="p-3 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <button id="upDirBtn" class="px-2.5 py-1 rounded text-xs font-mono bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 disabled:opacity-40" disabled>
+            .. 상위
+          </button>
+          <span class="text-xs text-[var(--muted-foreground)]">경로:</span>
+          <span id="curPathLabel" class="text-xs font-mono font-semibold text-[var(--foreground)] truncate">\</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <label class="cursor-pointer px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90">
+            + 파일 추가
+            <input id="addFileInput" type="file" multiple class="hidden" />
+          </label>
+          <button id="newFileBtn" class="px-2.5 py-1 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">
+            + 새 텍스트/코드
+          </button>
+          <button id="newDirBtn" class="px-2.5 py-1 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">
+            + 새 폴더
+          </button>
+          <button id="tplBasicBtn" class="px-2.5 py-1 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">
+            샘플 .BAS
+          </button>
+          <button id="tplBfBtn" class="px-2.5 py-1 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">
+            샘플 .BF
+          </button>
+          <button id="clearAllBtn" class="px-2.5 py-1 rounded bg-[var(--background)] text-[var(--error)] border border-[var(--border)] hover:opacity-90">
+            전체 비우기
+          </button>
+        </div>
+      </div>
+
+      <!-- Drop Zone + File Table -->
+      <div id="dropZone" class="p-3 transition-colors">
+        <div id="emptyHint" class="py-8 text-center border-2 border-dashed border-[var(--border)] rounded-lg text-xs text-[var(--muted-foreground)] space-y-1">
+          <div class="text-sm font-medium text-[var(--foreground)]">여기에 파일을 드래그 앤 드롭하거나 '+ 파일 추가'를 누르세요</div>
+          <div>`.BAS`, `.BF`, `.TXT`, `.HTM`, `.SYS` 등 모든 파일을 BF64 BFFS v1 이미지에 담을 수 있습니다.</div>
+        </div>
+
+        <div id="tableWrap" class="hidden overflow-x-auto">
+          <table class="w-full text-xs border-collapse">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
+                <th class="py-2 px-2 font-medium">이름 (NAME)</th>
+                <th class="py-2 px-2 font-medium">확장자</th>
+                <th class="py-2 px-2 font-medium">소유자</th>
+                <th class="py-2 px-2 font-medium text-right">크기</th>
+                <th class="py-2 px-2 font-medium text-right">클러스터</th>
+                <th class="py-2 px-2 font-medium text-right">작업</th>
+              </tr>
+            </thead>
+            <tbody id="fileTbody" class="divide-y divide-[var(--border)] font-mono"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Status / Log -->
+    <div id="statusBox" class="text-xs px-3 py-2 rounded-md bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] font-mono">
+      준비 완료 — 파일을 추가한 뒤 '.IMG 생성 및 다운로드'를 누르세요.
+    </div>
+  </div>
+
+  <!-- Inline Text / Code Editor Modal -->
+  <div id="editorModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4">
+    <div class="w-full max-w-2xl bg-[var(--card)] border border-[var(--border)] rounded-lg shadow-xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
+        <span id="modalTitle" class="text-sm font-semibold">새 텍스트/코드 파일</span>
+        <button id="modalCloseBtn" class="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]">닫기 (ESC)</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <label class="sm:col-span-2 space-y-1 block">
+            <span class="text-[var(--muted-foreground)]">파일명 (24.8 형식, 예: GAME.BAS)</span>
+            <input id="modalFileName" type="text" placeholder="HELLO.BAS" class="w-full px-2.5 py-1.5 rounded bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] font-mono uppercase" />
+          </label>
+          <label class="space-y-1 block">
+            <span class="text-[var(--muted-foreground)]">소유자 속성</span>
+            <select id="modalOwner" class="w-full px-2.5 py-1.5 rounded bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] font-mono">
+              <option value="1">USR (일반 파일)</option>
+              <option value="2">SYS (시스템 보호)</option>
+            </select>
+          </label>
+        </div>
+        <label class="space-y-1 block">
+          <span class="text-[var(--muted-foreground)]">내용 (UTF-8 / ASCII)</span>
+          <textarea id="modalContent" rows="12" class="w-full p-2.5 rounded bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] font-mono text-xs leading-relaxed"></textarea>
+        </label>
+      </div>
+      <div class="px-4 py-3 border-t border-[var(--border)] flex justify-end gap-2 text-xs">
+        <button id="modalCancelBtn" class="px-3 py-1.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">취소</button>
+        <button id="modalSaveBtn" class="px-3.5 py-1.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // =========================================================================
+      // BFFS v1 Constants (byte-exact match to BF64 Atlas b3.0 sources/fs_bffs.c)
+      // =========================================================================
+      const SECTOR_SIZE     = 512;
+      const CLUSTER_SECS    = 8;
+      const CLUSTER_BYTES   = 4096;
+      const DIR_ENT_SIZE    = 64;
+      const NAME_MAX        = 24;
+      const EXT_MAX         = 8;
+      const CLUST_FREE      = 0x00000000;
+      const CLUST_EOF       = 0xFFFFFFFF;
+      const FLAG_RO         = 0x02;
+      const ATTR_BF         = 0x01;
+      const ATTR_SYS        = 0x02;
+      const ATTR_DIR        = 0x04;
+      const ATTR_KERN       = 0x08;
+
+      // In-memory Virtual FS tree
+      // Each item: { id, parentId (0=root), isDir, base, ext, attr, data: Uint8Array }
+      let nextId = 1;
+      let items = [];
+      let curDirId = 0;
+      let editingId = null;
+
+      // DOM refs
+      const presetSelect  = document.getElementById('presetSelect');
+      const customMbWrap  = document.getElementById('customMbWrap');
+      const customMbInput = document.getElementById('customMbInput');
+      const outNameInput  = document.getElementById('outNameInput');
+      const volLabelInput = document.getElementById('volLabelInput');
+      const roCheck       = document.getElementById('roCheck');
+      const openImgInput  = document.getElementById('openImgInput');
+      const buildBtn      = document.getElementById('buildBtn');
+
+      const gTotalSecs    = document.getElementById('gTotalSecs');
+      const gFat          = document.getElementById('gFat');
+      const gDir          = document.getElementById('gDir');
+      const gData         = document.getElementById('gData');
+      const geomBadge     = document.getElementById('geomBadge');
+      const usageText     = document.getElementById('usageText');
+      const usageBar      = document.getElementById('usageBar');
+      const slotText      = document.getElementById('slotText');
+
+      const upDirBtn      = document.getElementById('upDirBtn');
+      const curPathLabel  = document.getElementById('curPathLabel');
+      const addFileInput  = document.getElementById('addFileInput');
+      const newFileBtn    = document.getElementById('newFileBtn');
+      const newDirBtn     = document.getElementById('newDirBtn');
+      const tplBasicBtn   = document.getElementById('tplBasicBtn');
+      const tplBfBtn      = document.getElementById('tplBfBtn');
+      const clearAllBtn   = document.getElementById('clearAllBtn');
+      const dropZone      = document.getElementById('dropZone');
+      const emptyHint     = document.getElementById('emptyHint');
+      const tableWrap     = document.getElementById('tableWrap');
+      const fileTbody     = document.getElementById('fileTbody');
+      const statusBox     = document.getElementById('statusBox');
+
+      const editorModal   = document.getElementById('editorModal');
+      const modalTitle    = document.getElementById('modalTitle');
+      const modalFileName = document.getElementById('modalFileName');
+      const modalOwner    = document.getElementById('modalOwner');
+      const modalContent  = document.getElementById('modalContent');
+      const modalCloseBtn = document.getElementById('modalCloseBtn');
+      const modalCancelBtn= document.getElementById('modalCancelBtn');
+      const modalSaveBtn  = document.getElementById('modalSaveBtn');
+
+      function setStatus(msg, isErr = false) {
+        statusBox.textContent = msg;
+        statusBox.className = 'text-xs px-3 py-2 rounded-md bg-[var(--card)] border border-[var(--border)] font-mono ' +
+          (isErr ? 'text-[var(--error)]' : 'text-[var(--muted-foreground)]');
+      }
+
+      // Exact port of bffs_calc_geom() from sources/fs_bffs.c
+      function calcGeom(volSecs) {
+        const dsecs = (volSecs <= 4096) ? 8 :
+                      (volSecs <= 65536) ? 32 :
+                      (volSecs <= 262144) ? 64 : 128;
+        if (volSecs <= 1 + dsecs + CLUSTER_SECS + 1) {
+          return { totalSecs: volSecs, clusters: 0, fatLba: 1, fatSecs: 0, dirLba: 1, dirSecs: 0, dataLba: 1, maxSlots: 0 };
+        }
+        const avail = volSecs - 1 - dsecs;
+        let c = Math.floor(avail / CLUSTER_SECS);
+        while (c > 0) {
+          const fsecs = (c + 1 + 127) >>> 7;
+          if (fsecs + c * CLUSTER_SECS <= avail) {
+            return {
+              totalSecs: volSecs,
+              clusters: c,
+              fatLba: 1,
+              fatSecs: fsecs,
+              dirLba: 1 + fsecs,
+              dirSecs: dsecs,
+              dataLba: 1 + fsecs + dsecs,
+              maxSlots: dsecs * 8
+            };
+          }
+          c--;
+        }
+        return { totalSecs: volSecs, clusters: 0, fatLba: 1, fatSecs: 0, dirLba: 1, dirSecs: 0, dataLba: 1, maxSlots: 0 };
+      }
+
+      function getTargetSectors() {
+        const v = presetSelect.value;
+        if (v === 'floppy') return 2880;
+        const mb = (v === 'custom') ? Math.max(1, Math.min(128, parseInt(customMbInput.value, 10) || 4)) : parseInt(v, 10);
+        return mb * 2048;
+      }
+
+      function sanitizeNameExt(rawName, isDir = false) {
+        let s = (rawName || '').trim().toUpperCase().replace(/[\\/:*?"<>|]/g, '_');
+        if (!s) return null;
+        if (isDir) {
+          return { base: s.replace(/\./g, '_').slice(0, NAME_MAX), ext: '' };
+        }
+        const dot = s.lastIndexOf('.');
+        let base = (dot > 0) ? s.slice(0, dot) : s;
+        let ext  = (dot > 0) ? s.slice(dot + 1) : '';
+        base = base.slice(0, NAME_MAX);
+        ext  = ext.slice(0, EXT_MAX);
+        if (!base) return null;
+        return { base, ext };
+      }
+
+      function getPathString(dirId) {
+        if (dirId === 0) return '\\';
+        const parts = [];
+        let cur = dirId;
+        let guard = 0;
+        while (cur !== 0 && guard++ < 32) {
+          const d = items.find(x => x.id === cur && x.isDir);
+          if (!d) break;
+          parts.unshift(d.base);
+          cur = d.parentId;
+        }
+        return '\\' + parts.join('\\');
+      }
+
+      function computeUsage() {
+        let usedCl = 0;
+        for (const it of items) {
+          if (!it.isDir && it.data.length > 0) {
+            usedCl += Math.ceil(it.data.length / CLUSTER_BYTES);
+          }
+        }
+        return { usedCl, usedSlots: items.length };
+      }
+
+      function upsertItem(parentId, isDir, base, ext, attr, dataBytes) {
+        const existing = items.find(x => x.parentId === parentId && x.base === base && x.ext === ext);
+        if (existing) {
+          if (existing.isDir !== isDir) {
+            setStatus(`오류: 같은 이름의 ${existing.isDir ? '폴더' : '파일'}가 이미 존재합니다 (${base}${ext ? '.' + ext : ''})`, true);
+            return null;
+          }
+          existing.attr = attr;
+          existing.data = dataBytes;
+          return existing;
+        }
+        const it = { id: nextId++, parentId, isDir, base, ext, attr, data: dataBytes };
+        items.push(it);
+        return it;
+      }
+
+      function deleteRecursive(id) {
+        const children = items.filter(x => x.parentId === id);
+        for (const ch of children) deleteRecursive(ch.id);
+        items = items.filter(x => x.id !== id);
+      }
+
+      function render() {
+        const secs = getTargetSectors();
+        const geom = calcGeom(secs);
+        const { usedCl, usedSlots } = computeUsage();
+
+        gTotalSecs.textContent = `${geom.totalSecs.toLocaleString()} (${((geom.totalSecs * 512) / 1048576).toFixed(2)} MB)`;
+        gFat.textContent       = `LBA ${geom.fatLba} / ${geom.fatSecs} secs`;
+        gDir.textContent       = `LBA ${geom.dirLba} / ${geom.maxSlots} slots`;
+        gData.textContent      = `LBA ${geom.dataLba} / ${geom.clusters} cl`;
+
+        const usedKb = usedCl * 4;
+        const totKb  = geom.clusters * 4;
+        const pct    = totKb > 0 ? Math.min(100, Math.round((usedKb * 100) / totKb)) : 0;
+        const over   = usedCl > geom.clusters || usedSlots > geom.maxSlots;
+
+        usageText.textContent = `${usedKb.toLocaleString()} / ${totKb.toLocaleString()} KB (${pct}%)`;
+        usageBar.style.width  = `${pct}%`;
+        usageBar.style.backgroundColor = over ? 'var(--error)' : 'var(--primary)';
+        slotText.textContent  = `엔트리 슬롯: ${usedSlots} / ${geom.maxSlots}`;
+        geomBadge.textContent = over ? 'OVERFLOW' : 'OK';
+        geomBadge.style.color = over ? 'var(--error)' : 'var(--success)';
+
+        curPathLabel.textContent = getPathString(curDirId);
+        upDirBtn.disabled = (curDirId === 0);
+
+        const viewItems = items
+          .filter(x => x.parentId === curDirId)
+          .sort((a, b) => {
+            if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+            const c = a.base.localeCompare(b.base);
+            return c !== 0 ? c : a.ext.localeCompare(b.ext);
+          });
+
+        if (viewItems.length === 0) {
+          emptyHint.classList.remove('hidden');
+          tableWrap.classList.add('hidden');
+          fileTbody.innerHTML = '';
+        } else {
+          emptyHint.classList.add('hidden');
+          tableWrap.classList.remove('hidden');
+          fileTbody.innerHTML = '';
+          for (const it of viewItems) {
+            const tr = document.createElement('tr');
+            tr.className = 'hover:bg-[var(--background)]/60';
+            const clCnt = (!it.isDir && it.data.length > 0) ? Math.ceil(it.data.length / CLUSTER_BYTES) : 0;
+            const ownerStr = (it.attr & ATTR_KERN) ? 'KERN' : ((it.attr & ATTR_SYS) ? 'SYS' : 'USR');
+
+            tr.innerHTML = `
+              <td class="py-1.5 px-2 font-semibold ${it.isDir ? 'text-[var(--link)] cursor-pointer hover:underline' : 'text-[var(--foreground)]'}"></td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">${it.isDir ? '&lt;DIR&gt;' : (it.ext || '-')}</td>
+              <td class="py-1.5 px-2"><span class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">${ownerStr}</span></td>
+              <td class="py-1.5 px-2 text-right tabular-nums">${it.isDir ? '-' : it.data.length.toLocaleString() + ' B'}</td>
+              <td class="py-1.5 px-2 text-right tabular-nums text-[var(--muted-foreground)]">${it.isDir ? '-' : clCnt}</td>
+              <td class="py-1.5 px-2 text-right whitespace-nowrap space-x-1"></td>
+            `;
+
+            const nameTd = tr.children[0];
+            nameTd.textContent = it.isDir ? `[${it.base}]` : it.base;
+            if (it.isDir) {
+              nameTd.addEventListener('click', () => { curDirId = it.id; render(); });
+            }
+
+            const actTd = tr.children[5];
+            if (!it.isDir) {
+              const editBtn = document.createElement('button');
+              editBtn.textContent = '편집';
+              editBtn.className = 'px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-80';
+              editBtn.onclick = () => openEditor(it);
+              actTd.appendChild(editBtn);
+
+              const dlBtn = document.createElement('button');
+              dlBtn.textContent = '추출';
+              dlBtn.className = 'px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-80';
+              dlBtn.onclick = () => downloadBlob(new Blob([it.data]), it.ext ? `${it.base}.${it.ext}` : it.base);
+              actTd.appendChild(dlBtn);
+            }
+            const delBtn = document.createElement('button');
+            delBtn.textContent = '삭제';
+            delBtn.className = 'px-2 py-0.5 rounded bg-[var(--background)] text-[var(--error)] border border-[var(--border)] hover:opacity-80';
+            delBtn.onclick = () => {
+              deleteRecursive(it.id);
+              render();
+              setStatus(`삭제됨: ${it.base}${it.ext ? '.' + it.ext : ''}`);
+            };
+            actTd.appendChild(delBtn);
+
+            fileTbody.appendChild(tr);
+          }
+        }
+      }
+
+      // =========================================================================
+      // Build BFFS v1 Binary Image (.IMG)
+      // =========================================================================
+      function buildBffsImage() {
+        const secs = getTargetSectors();
+        const geom = calcGeom(secs);
+        if (geom.clusters === 0) {
+          setStatus('오류: 디스크 용량이 너무 작습니다.', true);
+          return null;
+        }
+        const { usedCl, usedSlots } = computeUsage();
+        if (usedSlots > geom.maxSlots) {
+          setStatus(`오류: 엔트리 개수(${usedSlots})가 최대 슬롯(${geom.maxSlots})을 초과했습니다.`, true);
+          return null;
+        }
+        if (usedCl > geom.clusters) {
+          setStatus(`오류: 필요 클러스터(${usedCl})가 디스크 용량(${geom.clusters})을 초과했습니다. 더 큰 디스크를 선택하세요.`, true);
+          return null;
+        }
+
+        const img = new Uint8Array(geom.totalSecs * SECTOR_SIZE);
+        const dv  = new DataView(img.buffer);
+
+        // 1. Write Superblock at LBA 0
+        img[0] = 0x42; img[1] = 0x46; img[2] = 0x46; img[3] = 0x53; // "BFFS"
+        img[4] = 1; // version 1
+        img[5] = 0; // vm_cfg
+        img[6] = 0; // shell_cfg
+        img[7] = roCheck.checked ? FLAG_RO : 0;
+        dv.setUint32(0x08, 0, true);              // sb_lba = 0
+        dv.setUint32(0x0C, 0, true);              // sys_first_cluster = 0
+        dv.setUint32(0x10, 0, true);              // sys_sectors = 0
+        dv.setUint32(0x14, geom.fatLba, true);    // fat_lba
+        dv.setUint32(0x18, geom.fatSecs, true);   // fat_secs
+        dv.setUint32(0x1C, geom.dirLba, true);    // dir_lba
+        dv.setUint32(0x20, geom.dirSecs, true);   // dir_secs
+        dv.setUint32(0x24, geom.dataLba, true);   // data_lba
+        dv.setUint32(0x28, geom.clusters, true);  // total_clusters
+        dv.setUint16(0x2C, geom.maxSlots, true);  // max_slots
+        dv.setUint16(0x2E, CLUSTER_SECS, true);   // cluster_secs = 8
+
+        const lbl = (volLabelInput.value || 'BF64 ATLAS DATA DISK').toUpperCase().slice(0, 24);
+        for (let i = 0; i < lbl.length; i++) img[0x30 + i] = lbl.charCodeAt(i) & 0x7F;
+
+        // 2. Assign slot indices in topological order (parents before children)
+        const ordered = [];
+        const visited = new Set();
+        function visitParent(pid) {
+          const children = items.filter(x => x.parentId === pid);
+          for (const ch of children) {
+            if (visited.has(ch.id)) continue;
+            visited.add(ch.id);
+            ordered.push(ch);
+            if (ch.isDir) visitParent(ch.id);
+          }
+        }
+        visitParent(0);
+
+        const idToDirId = new Map();
+        idToDirId.set(0, 0);
+        ordered.forEach((it, slotIdx) => {
+          if (it.isDir) idToDirId.set(it.id, slotIdx + 1);
+        });
+
+        // 3. Allocate clusters & write FAT + Directory Entries + Data
+        const fatByteOff  = geom.fatLba * SECTOR_SIZE;
+        const dirByteOff  = geom.dirLba * SECTOR_SIZE;
+        const dataByteOff = geom.dataLba * SECTOR_SIZE;
+        let nextCluster = 1; // 1-based cluster index
+
+        ordered.forEach((it, slotIdx) => {
+          const entOff = dirByteOff + slotIdx * DIR_ENT_SIZE;
+          const parentSlotDirId = idToDirId.get(it.parentId) || 0;
+
+          let headCl = 0;
+          let needCl = 0;
+          if (!it.isDir && it.data.length > 0) {
+            needCl = Math.ceil(it.data.length / CLUSTER_BYTES);
+            headCl = nextCluster;
+            for (let c = 0; c < needCl; c++) {
+              const curCl = nextCluster++;
+              const nextVal = (c + 1 < needCl) ? nextCluster : CLUST_EOF;
+              dv.setUint32(fatByteOff + curCl * 4, nextVal, true);
+
+              const srcOff = c * CLUSTER_BYTES;
+              const chunkLen = Math.min(CLUSTER_BYTES, it.data.length - srcOff);
+              const dstOff = dataByteOff + (curCl - 1) * CLUSTER_BYTES;
+              img.set(it.data.subarray(srcOff, srcOff + chunkLen), dstOff);
+            }
+          }
+
+          img[entOff + 0] = 1; // active
+          img[entOff + 1] = it.isDir ? (ATTR_DIR | (it.attr & (ATTR_SYS | ATTR_KERN))) : (it.attr || ATTR_BF);
+          dv.setUint16(entOff + 0x02, parentSlotDirId, true);
+          dv.setUint32(entOff + 0x04, headCl, true);
+          dv.setUint32(entOff + 0x08, it.isDir ? 0 : it.data.length, true);
+          dv.setUint32(entOff + 0x0C, needCl, true);
+
+          for (let i = 0; i < it.base.length && i < NAME_MAX; i++) {
+            img[entOff + 0x10 + i] = it.base.charCodeAt(i) & 0x7F;
+          }
+          for (let i = 0; i < it.ext.length && i < EXT_MAX; i++) {
+            img[entOff + 0x28 + i] = it.ext.charCodeAt(i) & 0x7F;
+          }
+        });
+
+        return { img, geom, count: ordered.length, usedCl: nextCluster - 1 };
+      }
+
+      // =========================================================================
+      // Parse Existing BFFS v1 .IMG
+      // =========================================================================
+      function loadExistingBffs(buf, fileName) {
+        const img = new Uint8Array(buf);
+        if (img.length < 512) { setStatus('오류: 이미지 크기가 512 B 미만입니다.', true); return; }
+        const dv = new DataView(img.buffer);
+
+        // Locate BFFS superblock (LBA 0 or MBR Partition 1)
+        let sbLba = -1;
+        if (img[0] === 0x42 && img[1] === 0x46 && img[2] === 0x46 && img[3] === 0x53 && img[4] === 1) {
+          sbLba = 0;
+        } else if (img[510] === 0x55 && img[511] === 0xAA) {
+          const p1Lba = dv.getUint32(446 + 8, true);
+          const off = p1Lba * 512;
+          if (off + 512 <= img.length && img[off] === 0x42 && img[off+1] === 0x46 && img[off+2] === 0x46 && img[off+3] === 0x53 && img[off+4] === 1) {
+            sbLba = p1Lba;
+          }
+        }
+        if (sbLba < 0) {
+          setStatus('오류: 유효한 BFFS v1 슈퍼블록("BFFS")을 찾을 수 없습니다.', true);
+          return;
+        }
+
+        const sbOff   = sbLba * 512;
+        const fatLba  = dv.getUint32(sbOff + 0x14, true);
+        const dirLba  = dv.getUint32(sbOff + 0x1C, true);
+        const dirSecs = dv.getUint32(sbOff + 0x20, true);
+        const dataLba = dv.getUint32(sbOff + 0x24, true);
+        const totCl   = dv.getUint32(sbOff + 0x28, true);
+        const maxSl   = dv.getUint16(sbOff + 0x2C, true);
+        roCheck.checked = (img[sbOff + 7] & FLAG_RO) !== 0;
+
+        let lbl = '';
+        for (let i = 0; i < 24; i++) {
+          const ch = img[sbOff + 0x30 + i];
+          if (!ch) break;
+          lbl += String.fromCharCode(ch);
+        }
+        if (lbl) volLabelInput.value = lbl;
+
+        // Match size preset
+        const secs = Math.floor(img.length / 512);
+        if (secs === 2880) {
+          presetSelect.value = 'floppy';
+          customMbWrap.classList.add('hidden');
+        } else {
+          const mb = Math.max(1, Math.round(secs / 2048));
+          if (['4', '8', '16', '32'].includes(String(mb))) {
+            presetSelect.value = String(mb);
+            customMbWrap.classList.add('hidden');
+          } else {
+            presetSelect.value = 'custom';
+            customMbWrap.classList.remove('hidden');
+            customMbInput.value = mb;
+          }
+        }
+        outNameInput.value = fileName || 'bf64_bffs.img';
+
+        // Read all active directory entries
+        const rawEntries = [];
+        const totalSlots = Math.min(maxSl, dirSecs * 8);
+        for (let slot = 0; slot < totalSlots; slot++) {
+          const off = dirLba * 512 + slot * DIR_ENT_SIZE;
+          if (off + DIR_ENT_SIZE > img.length) break;
+          if (img[off] !== 1) continue;
+          const attr     = img[off + 1];
+          const parentId = dv.getUint16(off + 0x02, true);
+          const headCl   = dv.getUint32(off + 0x04, true);
+          const sizeB    = dv.getUint32(off + 0x08, true);
+          let base = '', ext = '';
+          for (let i = 0; i < NAME_MAX; i++) { const c = img[off + 0x10 + i]; if (!c) break; base += String.fromCharCode(c); }
+          for (let i = 0; i < EXT_MAX; i++)  { const c = img[off + 0x28 + i]; if (!c) break; ext += String.fromCharCode(c); }
+          base = base.trim();
+          ext  = ext.trim();
+
+          let data = new Uint8Array(0);
+          if (!(attr & ATTR_DIR) && sizeB > 0 && headCl >= 1 && headCl <= totCl) {
+            data = new Uint8Array(sizeB);
+            let cl = headCl, copied = 0, guard = 0;
+            while (cl >= 1 && cl <= totCl && copied < sizeB && guard++ < totCl + 2) {
+              const cOff = dataLba * 512 + (cl - 1) * CLUSTER_BYTES;
+              const take = Math.min(CLUSTER_BYTES, sizeB - copied);
+              if (cOff + take <= img.length) {
+                data.set(img.subarray(cOff, cOff + take), copied);
+              }
+              copied += take;
+              const nxt = dv.getUint32(fatLba * 512 + cl * 4, true);
+              if (nxt === CLUST_EOF || nxt === CLUST_FREE) break;
+              cl = nxt;
+            }
+          }
+          rawEntries.push({ slot, attr, parentSlotDirId: parentId, base, ext, data });
+        }
+
+        // Convert slot-based parentIds to fresh internal IDs
+        items = [];
+        nextId = 1;
+        curDirId = 0;
+        const slotDirToId = new Map();
+        slotDirToId.set(0, 0);
+        for (const re of rawEntries) {
+          const newId = nextId++;
+          if (re.attr & ATTR_DIR) slotDirToId.set(re.slot + 1, newId);
+          re.newId = newId;
+        }
+        for (const re of rawEntries) {
+          items.push({
+            id: re.newId,
+            parentId: slotDirToId.get(re.parentSlotDirId) || 0,
+            isDir: (re.attr & ATTR_DIR) !== 0,
+            base: re.base,
+            ext: re.ext,
+            attr: re.attr,
+            data: re.data
+          });
+        }
+
+        render();
+        setStatus(`불러오기 완료: ${fileName} (BFFS v1, ${items.length}개 항목, LBA ${sbLba})`);
+      }
+
+      function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      // =========================================================================
+      // Modal Editor & Event Handlers
+      // =========================================================================
+      function openEditor(item = null) {
+        editingId = item ? item.id : null;
+        modalTitle.textContent = item ? `파일 편집 — ${item.base}${item.ext ? '.' + item.ext : ''}` : '새 텍스트 / 코드 파일';
+        modalFileName.value = item ? (item.ext ? `${item.base}.${item.ext}` : item.base) : '';
+        modalOwner.value = (item && (item.attr & ATTR_SYS)) ? '2' : '1';
+        modalContent.value = item ? new TextDecoder().decode(item.data) : '';
+        editorModal.classList.remove('hidden');
+        editorModal.classList.add('flex');
+        modalFileName.focus();
+      }
+
+      function closeEditor() {
+        editorModal.classList.add('hidden');
+        editorModal.classList.remove('flex');
+        editingId = null;
+      }
+
+      async function importHostFiles(fileList) {
+        let added = 0;
+        for (const f of fileList) {
+          const norm = sanitizeNameExt(f.name, false);
+          if (!norm) continue;
+          const buf = await f.arrayBuffer();
+          if (upsertItem(curDirId, false, norm.base, norm.ext, ATTR_BF, new Uint8Array(buf))) {
+            added++;
+          }
+        }
+        render();
+        if (added > 0) setStatus(`${added}개 파일을 ${getPathString(curDirId)} 에 추가했습니다.`);
+      }
+
+      presetSelect.addEventListener('change', () => {
+        customMbWrap.classList.toggle('hidden', presetSelect.value !== 'custom');
+        render();
+      });
+      customMbInput.addEventListener('input', render);
+
+      upDirBtn.addEventListener('click', () => {
+        const d = items.find(x => x.id === curDirId && x.isDir);
+        curDirId = d ? d.parentId : 0;
+        render();
+      });
+
+      addFileInput.addEventListener('change', async (e) => {
+        if (e.target.files && e.target.files.length) await importHostFiles(e.target.files);
+        addFileInput.value = '';
+      });
+
+      newFileBtn.addEventListener('click', () => openEditor(null));
+
+      newDirBtn.addEventListener('click', () => {
+        const name = prompt('새 폴더 이름을 입력하세요 (최대 24자, 영문/숫자):', 'GAMES');
+        if (!name) return;
+        const norm = sanitizeNameExt(name, true);
+        if (!norm) return;
+        if (upsertItem(curDirId, true, norm.base, '', ATTR_DIR, new Uint8Array(0))) {
+          render();
+          setStatus(`폴더 생성: ${getPathString(curDirId) === '\\' ? '' : getPathString(curDirId)}\\${norm.base}`);
+        }
+      });
+
+      tplBasicBtn.addEventListener('click', () => {
+        const sample = [
+          'REM BF64 Atlas QBasic + C64 BASIC v2 Demo',
+          'CLS',
+          'COLOR 14, 1',
+          'PRINT "=== BF64 BASIC DEMO ==="',
+          'POKE 1024, 65 : POKE 55296, 7',
+          'DIM A(5)',
+          'SUM = 0',
+          'FOR I = 1 TO 5',
+          '  A(I) = I * 10',
+          '  SUM = SUM + A(I)',
+          'NEXT I',
+          'PRINT "SUM = "; SUM; " | PEEK(1024) = "; PEEK(1024)',
+          'END',
+          ''
+        ].join('\n');
+        upsertItem(curDirId, false, 'DEMO', 'BAS', ATTR_BF, new TextEncoder().encode(sample));
+        render();
+        setStatus('샘플 DEMO.BAS 를 추가했습니다 (BF64에서 `BASIC RUN A:\\DEMO.BAS` 또는 `FM`으로 실행).');
+      });
+
+      tplBfBtn.addEventListener('click', () => {
+        const sample = '++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.\n';
+        upsertItem(curDirId, false, 'HELLO', 'BF', ATTR_BF, new TextEncoder().encode(sample));
+        render();
+        setStatus('샘플 HELLO.BF (Hello World!) 를 추가했습니다.');
+      });
+
+      clearAllBtn.addEventListener('click', () => {
+        if (items.length === 0) return;
+        items = [];
+        curDirId = 0;
+        render();
+        setStatus('모든 파일과 폴더를 비웠습니다.');
+      });
+
+      openImgInput.addEventListener('change', async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) loadExistingBffs(await f.arrayBuffer(), f.name);
+        openImgInput.value = '';
+      });
+
+      buildBtn.addEventListener('click', () => {
+        const res = buildBffsImage();
+        if (!res) return;
+        const fname = (outNameInput.value || 'bf64_bffs.img').trim();
+        downloadBlob(new Blob([res.img], { type: 'application/octet-stream' }), fname);
+        setStatus(`생성 완료: ${fname} (${(res.img.length / 1024).toFixed(0)} KB, ${res.count}개 항목, ${res.usedCl}/${res.geom.clusters} 클러스터 사용)`);
+      });
+
+      modalCloseBtn.addEventListener('click', closeEditor);
+      modalCancelBtn.addEventListener('click', closeEditor);
+      modalSaveBtn.addEventListener('click', () => {
+        const norm = sanitizeNameExt(modalFileName.value, false);
+        if (!norm) { alert('유효한 파일명을 입력하세요.'); return; }
+        const bytes = new TextEncoder().encode(modalContent.value);
+        const attr = parseInt(modalOwner.value, 10) || ATTR_BF;
+        if (editingId !== null) {
+          const it = items.find(x => x.id === editingId);
+          if (it) {
+            it.base = norm.base;
+            it.ext  = norm.ext;
+            it.attr = attr;
+            it.data = bytes;
+          }
+        } else {
+          upsertItem(curDirId, false, norm.base, norm.ext, attr, bytes);
+        }
+        closeEditor();
+        render();
+        setStatus(`저장됨: ${norm.base}${norm.ext ? '.' + norm.ext : ''} (${bytes.length} B)`);
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !editorModal.classList.contains('hidden')) closeEditor();
+      });
+
+      // Drag & Drop support (handles both .IMG inspection and normal files)
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('bg-[var(--secondary)]/40');
+      });
+      dropZone.addEventListener('dragleave', () => {
+        dropZone.classList.remove('bg-[var(--secondary)]/40');
+      });
+      dropZone.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('bg-[var(--secondary)]/40');
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (!files || !files.length) return;
+        if (files.length === 1 && /\.(img|flp|ima)$/i.test(files[0].name)) {
+          loadExistingBffs(await files[0].arrayBuffer(), files[0].name);
+        } else {
+          await importHostFiles(files);
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 14: Task Manager (TASK.SYS)</title></head>
+<body>
+<h1>Ch 14: Task Manager (TASK.SYS)</h1>
+<p><a href="FM">&larr; Ch 13</a> | <a href="#metrics">Metrics</a> | <a href="#keys">Controls</a> | <a href="SETTINGS">Next: Ch 15 &rarr;</a></p>
+<hr>
+<h2 id="metrics">14.1 Live Telemetry</h2>
+<p><b>TASK.SYS</b> refreshes every 500 ms without screen flicker, showing real-time data from the kernel scheduler and <code>kheap</code> allocator:</p>
+<ul>
+  <li><b>TID &amp; Name:</b> Task identifier (<code>TID 0</code> = <code>KERNEL.SYS</code>, <code>TID 1</code> = <code>OS.SYS</code>) and process name.</li>
+  <li><b>State &amp; VT:</b> <code>RUN</code>, <code>RDY</code>, <code>WAIT</code>, or <code>ZOMB</code>, plus Virtual Terminal assignment.</li>
+  <li><b>Privilege:</b> <code>KERN</code>, <code>SYS</code>, or <code>USR</code>.</li>
+  <li><b>CPU% &amp; Memory:</b> Per-task CPU share over the last tick window and exact <code>kheap</code> bytes owned by that TID, alongside overall system RAM usage.</li>
+</ul>
+<p>For a quick non-interactive printout in the terminal, run <code>TASK LIST</code> or <code>TASKS</code>.</p>
+<h2 id="keys">14.2 Controls &amp; Terminating Tasks</h2>
+<table>
+  <tr><th>Key</th><th>Action</th></tr>
+  <tr><td><b>Up / Down</b></td><td>Select a task in the list</td></tr>
+  <tr><td><b>K</b> or <b>Delete</b></td><td>Terminate selected task (with confirmation dialog)</td></tr>
+  <tr><td><b>R</b></td><td>Force immediate refresh</td></tr>
+  <tr><td><b>F1</b></td><td>Open this Task Manager Help chapter</td></tr>
+  <tr><td><b>ESC / Q</b></td><td>Exit Task Manager</td></tr>
+</table>
+<blockquote><b>Privilege Note:</b> <code>KERNEL.SYS</code> (TID 0) can never be terminated. Terminating a <code>SYS</code> task requires running <code>SYSTEM TASK</code>.</blockquote>
+<hr>
+<p><a href="FM">&larr; Ch 13: File Manager</a> | <a href="SETTINGS">Next: Ch 15: System Settings &rarr;</a></p>
+</body></html>

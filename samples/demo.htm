@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head><title>BF64 Atlas HTML.SYS Sample</title></head>
+<body>
+<h1>BF64 Atlas HTML.SYS</h1>
+<p><b>BF64 Atlas</b> UTF-8 HTML Reader running in <i>VGA Mode 12h (640&times;480, 16 colors)</i>.</p>
+<p>Quick jump: <a href="#symbols">Unicode Symbols &rarr;</a> | <a href="#table">Feature Table &rarr;</a></p>
+<hr>
+<h2>Heading Level 2 (16&times;32)</h2>
+<h3>Heading Level 3 (12&times;24)</h3>
+<h4>Heading Level 4 (8&times;16)</h4>
+<h5>Heading Level 5 (8&times;8 Bold)</h5>
+<h6>Heading Level 6 (8&times;8 Gray)</h6>
+<p>Regular body text with <small>small caption text (8&times;8)</small>, <b>bold</b>, <i>italic</i>, <u>underline</u>, and <code>inline code()</code>.</p>
+<blockquote>&ldquo;BF64 Atlas combines a 32-bit protected-mode kernel, preemptive multitasking, and native VGA graphics &mdash; all on a 1.44 MB floppy.&rdquo;</blockquote>
+<ul>
+  <li>UTF-8 BOM &amp; 1&ndash;4 byte decoder (English &amp; symbols)</li>
+  <li>HTML entities: &lt;tag&gt;, &amp;amp;, &copy;, &reg;, &trade;, &plusmn;</li>
+  <li>Hyperlinks, <code>#anchor</code> jumps &amp; <b>Backspace</b> history</li>
+</ul>
+<h2 id="symbols">UTF-8 Symbols &amp; Entities</h2>
+<p>Arrows: ← ↑ → ↓ | Math: &plusmn; &times; &divide; &deg; &#x2248; &#x2264; &#x2265; &#x221E; &#x03C0; | Marks: &copy; &reg; &trade; &bull; &hellip; &#x2713;</p>
+<h2 id="table">Tag Size Reference Table</h2>
+<table>
+  <tr><th>Tag</th><th>Pixel Size</th><th>Style</th></tr>
+  <tr><td>h1</td><td>24&times;48 px</td><td>3x Bold Navy</td></tr>
+  <tr><td>h2</td><td>16&times;32 px</td><td>2x Bold Navy</td></tr>
+  <tr><td>h3</td><td>12&times;24 px</td><td>1.5x Bold Teal</td></tr>
+  <tr><td>p / h4</td><td>8&times;16 px</td><td>1x Normal</td></tr>
+  <tr><td>h5 / h6 / small</td><td>8&times;8 px</td><td>Compact</td></tr>
+</table>
+</body>
+</html>

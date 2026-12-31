@@ -1,0 +1,14 @@
+# Build intermediates, dependency files & generated C arrays
+*.o
+*.d
+*.bin
+*.elf
+*.a
+mbr_data.c
+rm16_data.c
+
+# Built disk images, packages & test binaries
+*.img
+*.pkg
+*.out
+sources/help/atlas.hlp

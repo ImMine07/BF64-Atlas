@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 6: Apps &amp; Packages</title></head>
+<body>
+<h1>Ch 6: Apps &amp; Packages (APPS.DB)</h1>
+<p><a href="SHELL">&larr; Ch 5</a> | <a href="#db">APPS.DB</a> | <a href="#install">Install/Uninstall</a> | <a href="#ext">External Media</a> | <a href="MULTITASK">Next: Ch 7 &rarr;</a></p>
+<hr>
+<h2 id="db">6.1 Application Registry &amp; Associations</h2>
+<p><code>C:\SYSTEM\APPS.DB</code> tracks every built-in system tool and every user-installed application, along with its executable path, version, ownership tier, and default file extension association.</p>
+<table>
+  <tr><th>Extension</th><th>Default App</th><th>Executable</th></tr>
+  <tr><td><code>.BF</code></td><td><code>BF</code></td><td><code>\TOOL\BF.SYS</code></td></tr>
+  <tr><td><code>.BAS</code></td><td><code>BASIC</code></td><td><code>\TOOL\BASIC.SYS</code></td></tr>
+  <tr><td><code>.HTM</code> / <code>.HTML</code></td><td><code>HTML</code></td><td><code>\TOOL\HTML.SYS</code></td></tr>
+  <tr><td><code>.TXT</code></td><td><code>EDIT</code></td><td><code>\TOOL\EDIT.SYS</code></td></tr>
+  <tr><td><code>.HLP</code></td><td><code>HELP</code></td><td><code>\TOOL\HELP.SYS</code></td></tr>
+</table>
+<p>Both the shell and <a href="FM">FM.SYS</a> consult <code>APPS.DB</code> so opening any associated file launches the right application automatically.</p>
+<h2 id="install">6.2 Installing &amp; Uninstalling Apps</h2>
+<pre>APP LIST                      ; Show all registered apps
+APP INFO BASIC                ; Inspect path, version &amp; owner of BASIC
+INSTALL A:                    ; Install a BF64APP floppy disk into C:\APPS\
+INSTALL MYAPP.SYS MYAPP       ; Install a local relocatable .SYS binary
+UNINSTALL MYAPP               ; Remove user app &amp; its APPS.DB entry</pre>
+<ul>
+  <li>User apps live under <code>C:\APPS\&lt;NAME&gt;\</code> with <code>USR</code> ownership and are <b>preserved during OS Upgrades and Repairs</b>.</li>
+  <li>Built-in <code>SYS</code> tools cannot be uninstalled by normal users (<code>permission denied (system app)</code>).</li>
+</ul>
+<h2 id="ext">6.3 Running External Media &amp; 16-Bit Mode</h2>
+<p>Insert a floppy or attach a secondary disk and run <code>RUN A:</code> (or press <code>Enter</code> on the drive in <code>FM.SYS</code>):</p>
+<ul>
+  <li><b>32-bit <code>bf64app1</code> Disk:</b> Loaded directly into <code>kheap</code> with <code>R_386_32</code> relocation (plus any bundled <code>PAK1</code> DLL) and isolated per-TID.</li>
+  <li><b>Legacy 16-bit <code>bf64exec</code> Disk:</b> After confirmation, the kernel transitions cleanly through <code>rm16_tramp</code> back to Real Mode and chainloads the boot sector at <code>0x7C00</code>.</li>
+</ul>
+<hr>
+<p><a href="SHELL">&larr; Ch 5: Atlas Shell</a> | <a href="MULTITASK">Next: Ch 7: Multitasking &amp; VTs &rarr;</a></p>
+</body></html>

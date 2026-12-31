@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 2: OS Architecture</title></head>
+<body>
+<h1>Ch 2: OS Architecture</h1>
+<p><a href="GETSTART">&larr; Ch 1</a> | <a href="#layers">3 Layers</a> | <a href="#memmap">Memory Map</a> | <a href="#modules">SYS1 &amp; PAK1</a> | <a href="SECURITY">Next: Ch 3 &rarr;</a></p>
+<hr>
+<h2 id="layers">2.1 Three-Layer Modular Design</h2>
+<p>BF64 Atlas separates hardware control, session management, and user tools into three strict layers:</p>
+<table>
+  <tr><th>Layer</th><th>Module</th><th>Role</th></tr>
+  <tr><td><b>Layer 1</b></td><td><code>C:\SYSTEM\KERNEL.SYS</code></td><td>32-bit kernel: IDT, PIC/PIT, E820 kheap, scheduler, VGA/KBD/ATA/FDC, BFFS</td></tr>
+  <tr><td><b>Layer 2</b></td><td><code>C:\SYSTEM\OS.SYS</code><br><code>C:\SYSTEM\TERMINAL.SYS</code></td><td>Background OS daemon (TID 1) &amp; per-VT interactive shell (TERM#1..#4)</td></tr>
+  <tr><td><b>Layer 3</b></td><td><code>C:\TOOL\*.SYS</code><br><code>C:\APPS\*</code></td><td>Relocatable system utilities &amp; user-installed applications</td></tr>
+</table>
+<p><b>OS Mediation:</b> <code>TERMINAL.SYS</code> never calls raw kernel tool loaders directly; all tool launches, PAK lookups, volume RO controls, and power actions flow through <code>OsServiceApi</code> owned by <code>OS.SYS</code>.</p>
+<h2 id="memmap">2.2 32-Bit Memory Map &amp; E820 Heap</h2>
+<p>During boot, <code>stage2.S</code> queries <b>BIOS INT 15h AX=0xE820</b> to discover all usable physical RAM below 4 GB while automatically avoiding PCI MMIO holes and the 15 MB ISA memory hole.</p>
+<table>
+  <tr><th>Address Range</th><th>Usage</th></tr>
+  <tr><td><code>0x00006000..0x00007BFF</code></td><td>16-bit Real-Mode trampoline (<code>rm16_tramp</code> for BIOS INT 10h / APM)</td></tr>
+  <tr><td><code>0x0003C000..0x0003FFFF</code></td><td><code>OS.SYS</code> daemon (16 KB fixed slot; Setup uses 64 KB on floppy boot)</td></tr>
+  <tr><td><code>0x00040000..0x0004BFFF</code></td><td><code>TERMINAL.SYS</code> shared code slot (48 KB)</td></tr>
+  <tr><td><code>0x0004C000..0x00057FFF</code></td><td><code>BF.SYS</code> Brainfuck runtime slot (48 KB)</td></tr>
+  <tr><td><code>0x00100000..__bss_end</code></td><td><code>KERNEL.SYS</code> in high memory (architectural limit 14 MB)</td></tr>
+  <tr><td><code>align_up(__bss_end, 4KB)+</code></td><td>Dynamic <code>kheap</code> allocator (<code>kalloc</code> / <code>krealloc</code> / <code>kfree_by_owner</code>)</td></tr>
+</table>
+<h2 id="modules">2.3 Relocatable SYS1 &amp; Dynamic PAK1</h2>
+<ul>
+  <li><b>SYS1 Relocatable Apps:</b> Linked at base <code>0x00000000</code> with <code>R_386_32</code> relocation tables. Each launch allocates fresh memory from <code>kheap</code> tagged with the child's <code>TID</code>, allowing multiple concurrent instances across VTs (e.g., two <code>EDIT.SYS</code> sessions at once).</li>
+  <li><b>PAK1 Shared Libraries:</b> Modular kernel &amp; disk libraries (<code>vga.pak</code>, <code>vga12.pak</code>, <code>vga256.pak</code>, <code>kbd.pak</code>, <code>tui.pak</code>, <code>kheap.pak</code>, <code>memstr.pak</code>, plus dynamic <code>C:\SYSTEM\PAK\EDITSTAT.PAK</code>) looked up by name via <code>pak_reg-&gt;get()</code>.</li>
+  <li><b>32 KB Per-Task Stacks:</b> Every preemptive task runs on its own 32 KB stack (<code>TASK_STACK_BYTES</code>) to support deep recursion and graphics calls safely.</li>
+</ul>
+<hr>
+<p><a href="GETSTART">&larr; Ch 1: Getting Started</a> | <a href="SECURITY">Next: Ch 3: Privileges &amp; Safety &rarr;</a></p>
+</body></html>

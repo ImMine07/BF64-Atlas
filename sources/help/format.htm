@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 16: Disk Format (FORMAT.SYS)</title></head>
+<body>
+<h1>Ch 16: Disk Format (FORMAT.SYS)</h1>
+<p><a href="SETTINGS">&larr; Ch 15</a> | <a href="#modes">Quick vs Full</a> | <a href="#usage">Usage</a> | <a href="DEFRAG">Next: Ch 17 &rarr;</a></p>
+<hr>
+<h2 id="modes">16.1 Quick vs Full BFFS Format</h2>
+<p><b>FORMAT.SYS</b> initializes floppy disks (<code>A:</code>/<code>B:</code>) or hard disk volumes with a fresh <b>BFFS v1</b> filesystem:</p>
+<table>
+  <tr><th>Mode</th><th>What It Writes</th><th>Speed</th></tr>
+  <tr><td><b>Quick Format</b></td><td>Superblock, allocation table, and root directory</td><td>Fast (seconds)</td></tr>
+  <tr><td><b>Full Format</b></td><td>All metadata plus zero-filling every data cluster</td><td>Slower (thorough wipe)</td></tr>
+</table>
+<h2 id="usage">16.2 Usage &amp; Safety</h2>
+<pre>FORMAT          ; Choose target drive interactively
+FORMAT A:       ; Preselect floppy drive A:</pre>
+<blockquote><b>Warning:</b> Formatting permanently erases all files on the selected volume. Write-protected (<code>HW-RO</code> or <code>SW-RO</code>) drives are refused automatically.</blockquote>
+<hr>
+<p><a href="SETTINGS">&larr; Ch 15: System Settings</a> | <a href="DEFRAG">Next: Ch 17: Disk Defragmenter &rarr;</a></p>
+</body></html>

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head><title>Ch 4: BFFS Filesystem</title></head>
+<body>
+<h1>Ch 4: BFFS Filesystem</h1>
+<p><a href="SECURITY">&larr; Ch 3</a> | <a href="#layout">Directory Tree</a> | <a href="#drives">Drives</a> | <a href="#path">PATH</a> | <a href="SHELL">Next: Ch 5 &rarr;</a></p>
+<hr>
+<h2 id="layout">4.1 Unified BFFS v1 Design</h2>
+<p><b>BFFS (BF64 File System)</b> is the native filesystem of BF64 Atlas:</p>
+<ul>
+  <li><b>4 KB Linked Clusters</b> (8 sectors/cluster) with an allocation table for arbitrary file sizes.</li>
+  <li><b>Hierarchical Directories</b> with up to 24-character base names and 8-character extensions (case-insensitive).</li>
+  <li><b>Single Unified Boot Partition (0xBF)</b>: Stores Stage 2 + <code>KERNEL.SYS</code> as a protected file inside <code>C:\SYSTEM\</code> &mdash; no separate raw system partition required.</li>
+</ul>
+<pre>C:\
++-- SYSTEM\
+|   +-- KERNEL.SYS       (KERN) 32-bit kernel
+|   +-- OS.SYS           (SYS)  Background OS daemon
+|   +-- TERMINAL.SYS     (SYS)  Per-VT interactive shell
+|   +-- APPS.DB          (SYS)  Installed application registry
+|   +-- OS.CFG           (SYS)  Persistent settings &amp; PATH
+|   +-- PAK\             (SYS)  Dynamic PAK1 libraries
+|   +-- HELP\ATLAS.HLP   (SYS)  Unified BHP1 HTML help package
++-- TOOL\                (SYS)  Built-in tools (BF, BASIC, HTML, EDIT, FM, ...)
++-- APPS\                (USR)  User-installed applications
++-- HTML\                (USR)  User &amp; sample HTML documents (GUIDE.HTM)</pre>
+<h2 id="drives">4.2 Drive Letters &amp; Media</h2>
+<table>
+  <tr><th>Drive</th><th>Device</th><th>Notes</th></tr>
+  <tr><td><code>A:</code> / <code>B:</code></td><td>Floppy Drives 0 / 1</td><td>1.44 MB FDD with 18-sector track cache &amp; HW-RO detection</td></tr>
+  <tr><td><code>C:</code></td><td>Primary Master HDD</td><td>System boot volume (Unified BFFS)</td></tr>
+  <tr><td><code>D:</code>..<code>F:</code></td><td>Additional ATA Disks</td><td>Secondary/slave hard disks (BFFS or legacy BF64FS)</td></tr>
+</table>
+<p>Legacy <b>BF64FS (v1/v2)</b> volumes can be read directly and converted in-place to Unified BFFS using <a href="CONVERT">CONVERT.SYS</a>.</p>
+<h2 id="path">4.3 Search PATH</h2>
+<p>When you type a command without a full path, the shell checks built-in commands first, then searches directories listed in <code>PATH</code> (default: <code>C:\TOOL;C:\SYSTEM</code>), and finally checks <code>APPS.DB</code> for installed apps.</p>
+<pre>PATH                         ; Display current search PATH
+PATH C:\TOOL;C:\SYSTEM;C:\MY ; Set custom PATH (saved to OS.CFG)
+PATH RESET                   ; Restore default PATH</pre>
+<hr>
+<p><a href="SECURITY">&larr; Ch 3: Privileges &amp; Safety</a> | <a href="SHELL">Next: Ch 5: Atlas Shell &rarr;</a></p>
+</body></html>
