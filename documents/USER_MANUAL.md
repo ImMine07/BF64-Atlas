@@ -25,14 +25,14 @@ qemu-system-i386 -m 64M -hda hdd.img -fda sources/apps/bf64_edit.img -boot c
 
 ---
 
-## 2. 설치, 업그레이드, 복구 및 제거 (`SETUP.SYS`)
+## 2. 2단계 설치, 오프라인 업데이트, 복구 및 제거 (`SETUP.SYS` · `SETUP2.SYS`)
 
-설치 플로피(`bf64_pm32.img`)로 부팅하면 시스템 자가 점검(POST) 후 **BF64 Atlas Setup** 마법사가 시작됩니다.
+설치 플로피(`bf64_pm32.img`)로 부팅하면 VGA Mode 12h 부팅 스크린(`ESC`/`Tab`으로 상세 POST 전환) 후 **BF64 Atlas Setup**이 시작됩니다.
 
-- **Clean Install**: 디스크 전체를 단일 활성 `0xBF` 파티션의 통합 **BFFS v1** 볼륨으로 포맷하고 시스템 모듈, 기본 응용 프로그램, 공식 매뉴얼(`ATLAS.HLP`), 안내 문서를 설치합니다.
-- **Repair (선택적 복구)**: MBR·커널·시스템 모듈 전체의 무결성(FNV-1a)을 검사하여 **손상되거나 누락된 시스템 파일만 선별 복구**합니다. 모든 파일이 정상이면 디스크에 불필요한 쓰기를 수행하지 않으며, `C:\APPS\*` 및 사용자 데이터는 그대로 보존됩니다.
-- **Upgrade**: 이전 버전이 설치된 디스크에서 사용자 데이터와 설정(`OSCFG`)을 유지하며 최신 시스템 파일로 갱신합니다.
-- **Uninstall**: 2단계 확인을 거쳐 운영체제를 안전하게 제거합니다.
+- **1단계 텍스트 설치 (`SETUP.SYS`)**: 하드웨어 점검 → MIT 라이선스 동의 → 설치 디스크 선택 및 BFFS v1 포맷 → `KERNEL.SYS`, `SETUP2.SYS`, LZSS 압축 OS 패키지(`BF64ATLAS.PKG`)를 스테이징합니다.
+- **2단계 VGA GUI 설치 (`SETUP2.SYS`)**: 첫 HDD 부팅 시 640×480 그래픽 화면에서 `BF64ATLAS.PKG`(16개 시스템 모듈, FNV-1a 검증)를 압축 해제하는 동시에 4장 인터랙티브 OS 투어를 제공하며, **터미널 색상 커스터마이저(5종 프리셋 + 배경 8색/전경 16색 + 실시간 미리보기)**와 시스템 옵션 설정 후 재부팅 없이 즉시 OS로 진입합니다.
+- **2회 재부팅 오프라인 업데이트**: 기존 설치 디스크에서 최신 설치 플로피로 업데이트 시 1단계 패키지 스테이징 → 1차 재부팅 후 VGA `SETUP2.SYS` 오프라인 적용 → 2차 재부팅 순으로 사용자 데이터와 설정을 보존하며 안전하게 반영합니다.
+- **OS 내 유지보수 창 (`RUN A:` / `RUN B:`)**: BF64 Atlas 실행 중 설치 플로피로 `RUN A:`를 실행하면 플로피의 최신 `SETUP2.SYS`가 버전 비교에 따라 **`[1] Repair`**(동일 빌드) / **`[1] Update`**(상위 빌드) / **`[1] Unavailable`**(하위 빌드) 및 **`[2] Remove BF64 Atlas`**(확인창 포함)를 제공합니다.
 
 > **비정상 종료 안내**: 전원 차단, 강제 리셋, 치명적 예외 등으로 정상 종료되지 않은 경우 다음 부팅 시 `Abnormal System Shutdown Detected` 화면이 원인과 함께 표시됩니다. 시스템을 종료할 때는 항상 `REBOOT` 또는 `SHUTDOWN` 명령을 사용해 주세요.
 
@@ -59,8 +59,8 @@ qemu-system-i386 -m 64M -hda hdd.img -fda sources/apps/bf64_edit.img -boot c
 | **디렉터리/파일** | `X:`, `CD [경로]`, `DIR [경로]`, `MKDIR`, `RMDIR`, `DEL`, `RENAME` | BFFS v1 계층형 파일 관리 (`NAME \| EXT \| OWNER \| SIZE`) |
 | **실행/경로** | `PATH [DIR1;DIR2\|RESET]`, `RUN <X:\|FILE.SYS>`, `<도구명>` | 영구 `PATH`(기본 `C:\TOOL;C:\SYSTEM`) 기반 실행, 외부 디스크 실행 |
 | **멀티태스킹** | `TASK`, `TASK LIST`/`LS`, `KILL <TID>`, `BG <FILE.BF>` | 실시간 작업 관리자, 태스크 종료, 백그라운드 실행 |
-| **앱/팩/볼륨** | `APP [LIST\|INFO]`, `INSTALL <X:\|PATH>`, `UNINSTALL <NAME>`, `PAKS [LOAD\|UNLOAD\|CLEAR]`, `VOL [X:] [RO [/T]\|RW]` | 응용 프로그램 설치/제거, `.pak` 모듈 관리, 볼륨 읽기 전용 제어 |
-| **시스템/전원** | `VER`, `SYSINFO`(`MEM`), `CLS`, `SETTINGS`, `HELP [토픽]`, `REBOOT`, `SHUTDOWN` | 시스템 정보, 환경 설정, 매뉴얼, 재부팅 및 전원 종료 |
+| **디스크/앱/팩** | `RAMDISK <SRC> <DST>`, `UNMOUNT <XR:>`, `APP`, `INSTALL`, `UNINSTALL`, `PAKS`, `VOL` | RAM 디스크(`AR:–ZR:`) 마운트/해제, 앱·`.pak` 관리, 볼륨 읽기 전용 제어 |
+| **시스템/전원** | `VER`, `SYSINFO`(`MEM`), `DATE`, `TIME`, `CLS`, `SETTINGS`, `HELP [토픽]`, `REBOOT`, `SHUTDOWN` | 시스템 정보, CMOS RTC 날짜/시각, 환경 설정, 매뉴얼, 재부팅 및 전원 종료 |
 
 ---
 

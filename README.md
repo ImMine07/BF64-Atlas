@@ -58,9 +58,9 @@ qemu-system-i386 -m 64M -hda hdd.img -fda sources/apps/bf64_edit.img -boot c
 ## 디렉터리 구성
 
 ```text
-BF64-b3.0/
+BF64-Atlas/
 ├── documents/                                           # 공식 사용자 매뉴얼, 기술 명세서, 아키텍처, BASIC.SYS 문서
-├── samples/                                             # 3dcube25.bas, guide.htm, demo.htm 예제 파일
+├── tools/                                               # 호스트 보조 유틸리티 (bffs_imager.html)
 ├── sources/
 │   ├── boot.S, mbr.S, stage2.S, entry.S, isr.S          # 부트로더, 32비트 진입점 및 인터럽트/예외 스텁
 │   ├── rm16_tramp.S, linker.ld                          # 16비트 리얼 모드 트램펄린 및 커널 링커 스크립트
@@ -72,6 +72,7 @@ BF64-b3.0/
 │   ├── bf/                                              # BF.SYS Brainfuck IDE 및 런타임
 │   ├── basic/                                           # BASIC.SYS QBasic 1.1 바이트코드 컴파일러·VM·IDE
 │   ├── help/                                            # 20챕터 UTF-8 HTML 공식 매뉴얼 (-> ATLAS.HLP)
+│   ├── html/                                            # 내장 HTML 문서 (guide.htm -> C:\HTML\GUIDE.HTM)
 │   ├── apps/                                            # SETUP2.SYS(VGA 설치/업데이트/유지보수) 및 시스템 앱
 │   ├── pak/                                             # 정적 시스템 팩 12종 및 하이브리드 레지스트리
 │   ├── tests/                                           # 자동화 회귀 검증 스위트 (7개 스위트)

@@ -1,6 +1,6 @@
 # BF64 Atlas 운영체제 기술 명세서 (Technical Specification)
 
-- **대상 시스템**: BF64 Atlas (`Build 2026.00107`)
+- **대상 시스템**: BF64 Atlas (`Build 2026.00127`)
 - **아키텍처**: IA-32 (x86 32-bit Flat Protected Mode, Ring 0 + x87 FPU)
 - **소스 경로**: `sources/`
 
@@ -10,11 +10,11 @@
 
 **BF64 Atlas**는 32비트 플랫 보호 모드 기반의 모듈형 독립 운영체제로, 다음 핵심 서브시스템을 통합 제공합니다.
 
-1. **고메모리 커널 로더 & 3계층 모듈 아키텍처 (`SYS1` ABI v2 / `ATLS[0..16]`)**: 4섹터 Unreal Mode `Stage 2` 로더로 `C:\SYSTEM\KERNEL.SYS`를 확장 RAM `0x00100000+`(최대 14 MB)에 동적 적재합니다. 커널은 `OS.SYS (TID 1)`를 기동하고, `OS.SYS`가 `TERMINAL.SYS (TERM#1..#4)`와 `C:\TOOL\*.SYS` 시스템 응용 프로그램 11종을 중계(`OsServiceApi`)합니다.
+1. **고메모리 커널 로더 & 3계층 모듈 아키텍처 (`SYS1` ABI v2 / `ATLS[0..2]` + `BF64ATLAS.PKG`)**: 4섹터 Unreal Mode `Stage 2` 로더로 `C:\SYSTEM\KERNEL.SYS`를 확장 RAM `0x00100000+`(최대 14 MB)에 동적 적재합니다. 커널은 VGA Mode 12h 부팅 스크린과 POST를 거쳐 `OS.SYS (TID 1)` 또는 `SETUP2.SYS`(2단계 설치/오프라인 업데이트)를 기동하고, `OS.SYS`가 `TERMINAL.SYS (TERM#1..#4)`와 `C:\TOOL\*.SYS` 시스템 응용 프로그램 11종을 중계(`OsServiceApi`)합니다.
 2. **E820 확장 RAM 동적 힙 (`kheap`) & `R_386_32` 재배치 로더**: `INT 15h E820` 기반 최대 ~3.5 GB 가용 RAM 동적 힙(`kalloc`/`kzalloc`/`krealloc`/`kfree_by_owner`, 15–16 MB ISA 홀 및 PCI MMIO 홀 보호)과 `SYS1`/`BF64APP1`/`PAK1` 다중 인스턴스 동시 실행을 지원합니다.
-3. **250 Hz PIT + `6:4:1` Stride 공정 스케줄러 · 유휴 `HLT` 절전 · OS Watchdog · `BG_CACHE`**: `4 ms` 균일 타임슬라이스, 정수 Stride(`SCHED_STRIDE_SCALE = 1200`), 대기 태스크 `TASK_WAIT` 슬립 및 이벤트 기상, 5초 무응답 감지 대화상자, 비동기 디렉터리 선행 캐싱/쓰기/플러시 워커(`BG_CACHE`)를 제공합니다.
-4. **3단계 권한(`KERN > SYS > USR`), `IN-USE` 보호, `RO`/`RW` 볼륨 & BFFS v1**: 계층형 디렉터리, 영구 `PATH`, `C:\SYSTEM\APPS.DB`, FNV-1a 선택적 복구, `HW-RO`/`SW-RO`(`VOL`), 비정상 종료 상태 영속 기록(`0x70`)을 지원합니다.
-5. **VGA 그래픽 드라이버 (`vga256.pak` · `vga12.pak`) & PS/2 마우스 (`IRQ 12` · `mouse.pak`)**: Real-Mode BIOS `INT 10h` 기반 Mode 13h(`320×200×256`), 16-스캔라인 밴드 더티 블릿 Mode 12h(`640×480×16`), 3바이트/IntelliMouse 4바이트 휠 PS/2 마우스 드라이버를 포함합니다.
+3. **250 Hz PIT + `6:4:1` Stride 공정 스케줄러 · 유휴 `HLT` 절전 · OS Watchdog · `BG_CACHE`**: `4 ms` 균일 타임슬라이스, 정수 Stride(`SCHED_STRIDE_SCALE = 1200`), 대기 태스크 `TASK_WAIT` 슬립 및 이벤트 기상, 5초 무응답 감지 대화상자(VGA 화면 복원 지원), 비동기 디렉터리 선행 캐싱/쓰기/플러시 워커(`BG_CACHE`)를 제공합니다.
+4. **3단계 권한(`KERN > SYS > USR`), `IN-USE` 보호, `RO`/`RW` 볼륨, DMA FDD, `RAMDISK (AR:–ZR:)` & BFFS v1**: 계층형 디렉터리, 영구 `PATH`, `C:\SYSTEM\APPS.DB`, FNV-1a 선택적 복구, `HW-RO`/`SW-RO`(`VOL`), ISA DMA Ch2 풀트랙 FDD 읽기, `RAMDISK` 마운트, 비정상 종료 상태 영속 기록(`0x70`)을 지원합니다.
+5. **VGA 그래픽 드라이버 (`vga256.pak` · `vga12.pak`) & PS/2 마우스 (`IRQ 12` · `mouse.pak`)**: Real-Mode BIOS `INT 10h` 기반 Mode 13h(`320×200×256`), Full Frame Copy(기본) / 16-스캔라인 밴드 더티 블릿 전환 지원 Mode 12h(`640×480×16`), 3바이트/IntelliMouse 4바이트 휠 PS/2 마우스 드라이버를 포함합니다.
 6. **통합 런타임 및 뷰어**: `BASIC.SYS`(QBasic 1.1 + C64 v2 바이트코드 VM + `.BSC` v6), `BF.SYS`(3-Pass IR + `.BFC`), `HTML.SYS`(UTF-8 HTML 뷰어), `HELP.SYS` + `ATLAS.HLP`(`BHP1` v1 20챕터 공식 매뉴얼).
 
 ---
@@ -34,16 +34,17 @@
                                          |
                                          v
                          [Kernel Entry: entry.S @ 0x00100000]
-                           - .rodata.bf64_ver: "BFVR" v3.0 Build 2026.00107
+                           - .rodata.bf64_ver: "BFVR" v3.0 Build 2026.00127
                            - .bss 0 초기화 (__bss_start..__bss_end)
                            - kernel_main(BootInfo *) 호출
                                          |
                                          v
                          [Kernel Main: kernel.c]
                            1. x87 FPU 활성화, idt_init(), kheap_init_from_bootinfo()
-                           2. sched_init(), kbd_flush(), mouse_init(), ata_init()
-                           3. fs_inuse_init(), pak_registry_init() (정적 .pak 12종)
-                           4. [Protected Mode Check] -> Floppy: SETUP.SYS / HDD: OS.SYS
+                           2. VGA Mode 12h 부팅 스크린 표시 (ESC/Tab -> Verbose POST)
+                           3. sched_init(), kbd_flush(), mouse_init(), ata_init()
+                           4. fs_inuse_init(), pak_registry_init() (정적 .pak 12종)
+                           5. Floppy: SETUP.SYS / HDD: SETUP2.SYS(Stage 2 / Update) or OS.SYS
 ```
 
 ### `Bf64VerStamp` (`.rodata.bf64_ver`, 16 B)
@@ -52,7 +53,7 @@
 | `+0x00` | 4 B | `magic` | `"BFVR"` (`0x52564642`) |
 | `+0x04` | 2 B | `major` / `minor` | 주 버전 / 부 버전 (`3` / `0`) |
 | `+0x08` | 2 B | `build_year` | 빌드 연도 (`2026`) |
-| `+0x0A` | 4 B | `build_seq` | 5자리 빌드 시퀀스 (`2026.00107`) |
+| `+0x0A` | 4 B | `build_seq` | 5자리 빌드 시퀀스 (`2026.00127`) |
 
 ### `BootInfo` (`0x00000500`, 20 B)
 | 오프셋 | 크기 | 필드 | 설명 |
@@ -65,13 +66,16 @@
 
 ---
 
-## 3. 32비트 플랫 메모리 맵 & `ATLS` 페이로드
+## 3. 32비트 플랫 메모리 맵 & `ATLS` / `PKG1` 페이로드
 
-- **고메모리 커널**: `0x00100000 .. __bss_end` (`kernel.bin` 206 섹터, 상한 `14 MB`).
+- **고메모리 커널**: `0x00100000 .. __bss_end` (`kernel.bin` 239 섹터, 상한 `14 MB`).
 - **동적 힙 (`kheap`)**: `align4K(__bss_end)`부터 E820 가용 RAM 끝까지 (15–16 MB ISA 홀 및 PCI MMIO 영역 자동 회피).
 - **고정 저메모리 슬롯**: `OS.SYS` (`0x0003C000`, 16 KB), `TERMINAL.SYS` (`0x00040000`, 48 KB), `BF.SYS` (`0x0004C000`, 48 KB), 레거시 동적 `PAK` (`0x00058000`, 64 KB), 레거시 `BF64APP` (`0x00068000`, 112 KB).
-- **`ATLS` 디렉터리 (`ATLS_MAX_FILES = 17`, `bf64_pm32.img` LBA 211)**:
-  - `[0]` `/SETUP.SYS`, `[1]` `/SYSTEM/OS.SYS`, `[2]` `/SYSTEM/TERMINAL.SYS`, `[3]` `/TOOL/BF.SYS`, `[4]` `/TOOL/BASIC.SYS`, `[5]` `/TOOL/HTML.SYS`, `[6]` `/TOOL/EDIT.SYS`, `[7]` `/TOOL/FM.SYS`, `[8]` `/TOOL/TASK.SYS`, `[9]` `/TOOL/HELP.SYS`, `[10]` `/TOOL/SETTINGS.SYS`, `[11]` `/TOOL/FORMAT.SYS`, `[12]` `/TOOL/DEFRAG.SYS`, `[13]` `/TOOL/CONVERT.SYS`, `[14]` `/SYSTEM/PAK/EDITSTAT.PAK`, `[15]` `/HTML/GUIDE.HTM`, `[16]` `/SYSTEM/HELP/ATLAS.HLP` (`BHP1` 20챕터 공식 매뉴얼).
+- **`ATLS` 디렉터리 (`bf64_pm32.img` LBA 244, 3개 엔트리)**:
+  - `[0]` `/SETUP.SYS` (1단계 텍스트 설치 마법사)
+  - `[1]` `/SYSTEM/SETUP2.SYS` (2단계 VGA GUI 설치 · 오프라인 업데이트 · `RUN A:` 유지보수)
+  - `[2]` `/SYSTEM/BF64ATLAS.PKG` (`PKG1` LZSS 압축 패키지, FNV-1a 검증, 16개 파일 수록):
+    - `/SYSTEM/OS.SYS`, `/SYSTEM/TERMINAL.SYS`, `/TOOL/{BF,BASIC,HTML,EDIT,FM,TASK,HELP,SETTINGS,FORMAT,DEFRAG,CONVERT}.SYS`, `/SYSTEM/PAK/EDITSTAT.PAK`, `/HTML/GUIDE.HTM` (`sources/html/guide.htm`), `/SYSTEM/HELP/ATLAS.HLP` (`BHP1` 20챕터 공식 매뉴얼).
 
 ---
 

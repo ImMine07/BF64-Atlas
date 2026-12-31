@@ -14,7 +14,7 @@
   - 1단계 텍스트 설치에 MIT 라이선스 동의 화면 추가, 2단계 VGA GUI(`SETUP2.SYS`)에서 패키지 해제와 4장 인터랙티브 OS 투어 동시 진행 + 터미널 색상 개인화(5종 프리셋 + BG 8색 / FG 16색 + 실시간 미리보기) + 시스템 옵션 설정 후 재부팅 없이 즉시 OS 진입.
   - 업데이트 시 1단계 패키지 스테이징(`setup_stage = 3`) → 1차 재부팅 VGA 오프라인 적용 → 2차 재부팅으로 안전하게 반영.
   - `RUN A:` / `RUN B:` 실행 시 플로피의 최신 `SETUP2.SYS`를 우선 로드하고 버전 비교에 따라 `[1] Repair / Update / Unavailable` 및 `[2] Remove BF64 Atlas`(확인창 포함)를 제공.
-  - `Makefile` `DEPS`에 모든 `apps/*_sys.d`를 포함해 헤더/빌드 번호 변경 시 전 도구 바이너리가 누락 없이 재빌드되도록 수정.
+  - `Makefile` `DEPS`에 모든 `apps/*_sys.d`를 포함해 헤더/빌드 번호 변경 시 전 도구 바이너리가 누락 없이 재빌드되도록 수정하고, 내장 안내 HTML을 `sources/html/guide.htm`으로 통합해 저장소 클론 직후 독립 빌드를 보장.
 - **터미널 색상 커스터마이저 & 기본 그래픽 모드 Full Frame Copy (Build 2026.00116 ~ 2026.00117, `sources/vga.c`, `sources/fs_bffs.c`, `sources/apps/settings_sys.c`)**: `g_shell_attr` BFFS 슈퍼블록(`0x102`) 영구 저장 및 `SETTINGS.SYS` 색상 설정 UI, VGA Mode 12h 기본 블릿 모드 `Full Frame Copy` 적용.
 - **ISA DMA Ch2 9 KB 풀트랙 FDD 읽기 & 범용 `RAMDISK (AR:–ZR:)` (Build 2026.00112 ~ 2026.00115, `sources/fdc.c`, `sources/fs_bffs.c`, `sources/kernel.c`)**: `RAMDISK A A` → `AR:`, `RAMDISK Z Z` → `ZR:` 독립 RAM 디스크 마운트(진행바·`UNMOUNT`) 지원.
 - **터미널 편의 기능 · `DATE`/`TIME` (CMOS RTC) · 워치독 화면 복귀 · 전반 어문 다듬기 (Build 2026.00107 ~ 2026.00111)**: 명령 히스토리, `DATE`/`TIME`, VGA 모드 워치독 복귀 시 원래 프레임버퍼 복원.
@@ -128,7 +128,7 @@
   - 하드웨어/기존 OS 탐지 → 환영 및 디스크 요약(선택적 5페이지 시스템 투어) → 작업 선택 → 포맷/마이그레이션 옵션 → 확인 → 실행으로 이어지는 상태 머신 마법사로 재설계하고, 단계별 뒤로가기(`ESC`) 및 입력 버퍼 비우기(`kbd->flush`)를 적용.
 - **`b3.0` Phase 1 기반 정리 (`Build 2026.00046`, `sources/bf64_paths.h`, `sources/fs_*.c`, `sources/tests/`)**
   - 커널 시스템 파일명을 `BF64.SYS` → **`KERNEL.SYS`**로 개명하고, 업그레이드 시 구버전 `\BF64.SYS` 및 `\SYSTEM\BF64.SYS`를 자동 감지·정리하도록 하위 호환 유지.
-  - [bf64_paths.h](file:///home/antigravity/ImMine07/BF64-b3.0/sources/bf64_paths.h)에 시스템 경로·코어 파일명·기본 `PATH`·`Bf64Status`/`DiskInstallState` 열거형을 단일 출처로 통합.
+  - [bf64_paths.h](sources/bf64_paths.h)에 시스템 경로·코어 파일명·기본 `PATH`·`Bf64Status`/`DiskInstallState` 열거형을 단일 출처로 통합.
   - `bf64fs.c`를 `fs_bffs.c` / `fs_legacy.c` / `fs_sysmod.c`(+ `fs_internal.h`) 3개 모듈로 분할하고, `sources/tests/` 및 `make -C sources test` 타깃을 신설.
 
 ### Removed (제거)

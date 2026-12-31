@@ -1,6 +1,6 @@
 # BF64 Atlas — 3-Layer Module & Hybrid `.pak` Architecture
 
-> **Release**: `BF64 Atlas (Build 2026.00107)` · **Architecture**: IA-32 32-Bit Flat Protected Mode
+> **Release**: `BF64 Atlas (Build 2026.00127)` · **Architecture**: IA-32 32-Bit Flat Protected Mode
 
 ## 1. 3-Layer Modular Architecture (`SYS1` ABI v2)
 
@@ -8,7 +8,7 @@
 Layer 1: C:\SYSTEM\KERNEL.SYS (@ 0x00100000+, up to 14 MB high-RAM via Unreal Mode Stage 2)
   - E820 Dynamic Heap (kheap up to ~3.5 GB) + 32-bit IDT (Tier 1 Fault / Tier 2 Panic)
   - 250 Hz Stride Scheduler + TASK_WAIT/HLT Idle Power Saving + OS Watchdog + BG_CACHE
-  - Drivers: 4-VT VGA Text, Mode 13h (vga256), Mode 12h (vga12), PS/2 Kbd & Mouse (IRQ 12), IDE/AHCI/FDC, BFFS v1
+  - VGA Mode 12h Boot Screen + Drivers: 4-VT Text, Mode 13h/12h, PS/2 Kbd & Mouse (IRQ 12), IDE/AHCI/DMA FDD, RAMDISK, BFFS v1
   - Hybrid PAK Registry (@ 0x00000600, 12 static packs + relocatable dynamic PAK1)
         │
         ▼
@@ -55,7 +55,7 @@ Compiled into `pak/bf64_paks.a` and kernel objects with zero internal call overh
 - `tui.pak` — TUI dialogs, menus, 100-step half-block progress bars with live activity indicator & heartbeat
 - `vga.pak` — 4-VT virtualized 80×25 text console output & cursor control
 - `vga256.pak` — Kernel-owned VGA Mode 13h (`320×200×256`) double-buffered graphics + DAC
-- `vga12.pak` — Kernel-owned VGA Mode 12h (`640×480×16`) planar driver with 16-scanline band-interleaved dirty blit
+- `vga12.pak` — Kernel-owned VGA Mode 12h (`640×480×16`) planar driver with Full Frame Copy (default) and 16-scanline band-interleaved dirty blit
 - `kbd.pak` — 8-slot keyboard ring, Break-code queue purge, held-key suppression & `Ctrl+Alt+Del`
 - `mouse.pak` — PS/2 Mouse (`IRQ 12`, 3-byte + 4-byte IntelliMouse wheel, 10×14 Mode 12h arrow cursor)
 - `memstr.pak` — Memory/string utilities & safe string builder (`pak_sb_*`)
@@ -87,6 +87,6 @@ make -C sources rebuild && make -C sources verify && make -C sources check && ma
 ```
 
 Outputs:
-- `sources/bf64_pm32.img` — 1.44 MB BF64 Atlas Setup & Boot Floppy (`ATLS[0..16]`)
+- `sources/bf64_pm32.img` — 1.44 MB BF64 Atlas Setup & Boot Floppy (`ATLS[0..2]`: `SETUP.SYS`, `SETUP2.SYS`, `BF64ATLAS.PKG`)
 - `sources/apps/bf64_edit.img` — 1.44 MB relocatable 32-bit Text Editor disk (`editstat.pak` bundled at LBA 64)
 - `sources/apps/bf64_panic.img` — 1.44 MB relocatable 32-bit Exception & Memory Diagnostic disk
