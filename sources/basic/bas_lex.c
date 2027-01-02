@@ -276,9 +276,9 @@ static uint8_t *bas_read_file_dyn(const char *path, uint32_t *out_len) {
         uint32_t ncap = cap * 2U;
         uint8_t *nb = (uint8_t *)s_heap->realloc(buf, ncap, s_owner_tid);
         if (!nb) {
-            buf[got] = 0;
-            if (out_len) *out_len = got;
-            return buf;
+            s_heap->free(buf);
+            if (out_len) *out_len = 0U;
+            return NULL;
         }
         buf = nb;
         cap = ncap;

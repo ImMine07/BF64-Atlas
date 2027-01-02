@@ -317,6 +317,9 @@ static int bc_find_builtin(const char *id, bool has_paren) {
         if (s_ms->strcasecmp(id, "DATE$") == 0)    return BI_DATE;
         if (s_ms->strcasecmp(id, "TIME$") == 0)    return BI_TIME;
         if (s_ms->strcasecmp(id, "COMMAND$") == 0) return BI_COMMAND;
+        if (bas_id_eq_u(id, "SNDDEV$"))            return BI_SNDDEV;
+        if (bas_id_eq_u(id, "SNDTYPE"))            return BI_SNDTYPE;
+        if (bas_id_eq_u(id, "SNDVOL"))             return BI_SNDVOL;
         return -1;
     }
     if (s_ms->strcasecmp(id, "SIN") == 0)      return BI_SIN;
@@ -2181,6 +2184,16 @@ static void bc_stmt(BasComp *c) {
     if (bas_tok_is_kw(pk, "PLAY")) {
         bas_lex_next(&c->lx, NULL); bc_expr(c);
         bas_emit_u8(c->prog, OP_CMD); bas_emit_u8(c->prog, CMD_PLAY); bas_emit_u8(c->prog, 0U);
+        return;
+    }
+    if (bas_tok_is_kw_u(pk, "SNDVOL")) {
+        bas_lex_next(&c->lx, NULL); bc_expr(c);
+        bas_emit_u8(c->prog, OP_CMD); bas_emit_u8(c->prog, CMD_SNDVOL); bas_emit_u8(c->prog, 0U);
+        return;
+    }
+    if (bas_tok_is_kw_u(pk, "SNDSTOP")) {
+        bas_lex_next(&c->lx, NULL);
+        bas_emit_u8(c->prog, OP_CMD); bas_emit_u8(c->prog, CMD_SNDSTOP); bas_emit_u8(c->prog, 0U);
         return;
     }
     if (bas_tok_is_kw(pk, "KILL")) {
