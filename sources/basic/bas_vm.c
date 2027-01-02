@@ -79,6 +79,9 @@ static bool bas_next_key_nonblock(BasVm *vm, uint16_t *out) {
 }
 
 static void bas_sleep_ms(BasVm *vm, uint32_t ms, bool break_on_any_key) {
+    if (vm->gfx_active && vm->gfx_is_vga12 && !vm->gfx_double_buf && s_v12 && s_v12->flip) {
+        s_v12->flip();
+    }
     uint32_t rem = ms;
     while (rem > 0U && !vm->aborted && !vm->halted) {
         if (bas_poll_abort(vm)) return;
@@ -90,6 +93,9 @@ static void bas_sleep_ms(BasVm *vm, uint32_t ms, bool break_on_any_key) {
 }
 
 static void bas_read_key_str(BasVm *vm, char out[BAS_MAX_STR_LEN], bool qbasic_ext) {
+    if (vm->gfx_active && vm->gfx_is_vga12 && !vm->gfx_double_buf && s_v12 && s_v12->flip) {
+        s_v12->flip();
+    }
     out[0] = 0;
     uint16_t k = 0U;
     if (!bas_next_key_nonblock(vm, &k)) {
@@ -619,6 +625,10 @@ static bool bas_vm_init(BasVm *vm, const BasProg *prog, uint32_t reserve_bytes) 
     vm->fg_color    = 0x0F;
     vm->bg_color    = 0x00;
     vm->err_handler = -1;
+    vm->play_octave = 4;
+    vm->play_len    = 4;
+    vm->play_tempo  = 120;
+    vm->play_art    = 0U;
     vm->rng_state   = (s_host->get_ticks ? s_host->get_ticks() : 12345U) ^ 0x9E3779B9U;
     if (vm->rng_state == 0U) vm->rng_state = 1U;
     if (!bas_arena_reserve_chunk(vm, reserve_bytes)) {
@@ -1059,10 +1069,10 @@ static void vm_exec_builtin(BasVm *vm, uint8_t fn_id, uint8_t argc) {
             if (fn == 0) res.fval = (double)bas_gfx_sxd(vm, c);
             else if (fn == 1) res.fval = (double)bas_gfx_syd(vm, c);
             else if (fn == 2 && vm->win_active) {
-                int x0 = vm->view_active ? vm->view_x1 : 0, x1 = vm->view_active ? vm->view_x2 : (BAS_GFX_W - 1);
+                int x0 = vm->view_active ? vm->view_x1 : 0, x1 = vm->view_active ? vm->view_x2 : (bas_gfx_phys_w(vm) - 1);
                 res.fval = (x1 != x0) ? (vm->win_x1 + ((c - (double)x0) / (double)(x1 - x0)) * (vm->win_x2 - vm->win_x1)) : c;
             } else if (fn == 3 && vm->win_active) {
-                int y0 = vm->view_active ? vm->view_y1 : 0, y1 = vm->view_active ? vm->view_y2 : (BAS_GFX_H - 1);
+                int y0 = vm->view_active ? vm->view_y1 : 0, y1 = vm->view_active ? vm->view_y2 : (bas_gfx_phys_h(vm) - 1);
                 double t = (y1 != y0) ? ((c - (double)y0) / (double)(y1 - y0)) : 0.0;
                 if (!vm->win_screen) t = 1.0 - t;
                 res.fval = vm->win_y1 + t * (vm->win_y2 - vm->win_y1);
@@ -1070,6 +1080,21 @@ static void vm_exec_builtin(BasVm *vm, uint8_t fn_id, uint8_t argc) {
             break;
         }
         case BI_VARPTR:  res.fval = 0.0; break;
+        case BI_SNDDEV: {
+            res.is_str = true;
+            const char *dn = (s_audio && s_audio->device_name) ? s_audio->device_name() : "None (PC Speaker)";
+            uint32_t dl = (uint32_t)s_ms->strlen(dn);
+            if (dl >= BAS_MAX_STR_LEN) dl = BAS_MAX_STR_LEN - 1U;
+            if (dl > 0U) s_ms->memcpy(res.sval, dn, dl);
+            res.sval[dl] = 0; res.slen = (uint16_t)dl;
+            break;
+        }
+        case BI_SNDTYPE:
+            res.fval = (double)((s_audio && s_audio->device_type) ? s_audio->device_type() : AUDIO_DEV_NONE);
+            break;
+        case BI_SNDVOL:
+            res.fval = (double)((s_audio && s_audio->get_volume) ? s_audio->get_volume() : 0U);
+            break;
     }
     if (res.is_str && res.slen == 0U && res.sval[0]) res.slen = (uint16_t)s_ms->strlen(res.sval);
     vm_push_val(vm, &res);
@@ -1137,7 +1162,7 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
         }
         case CMD_CLS:
             if (vm->gfx_active) {
-                if (s_gfx && s_gfx->clear) s_gfx->clear(vm->bg_color);
+                bas_gfx_clear(vm, vm->bg_color);
                 vm->cur_row = 0; vm->cur_col = 0;
             } else {
                 s_host->vga_init_shell();
@@ -1147,8 +1172,9 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
         case CMD_LOCATE: {
             int col = (sub & 2U) ? ((int)vm_pop_num(vm) - 1) : vm->cur_col;
             int row = (sub & 1U) ? ((int)vm_pop_num(vm) - 1) : vm->cur_row;
+            int max_row = (vm->gfx_active && vm->gfx_is_vga12) ? 29 : 24;
             if (row < 0) row = 0;
-            if (row > 24) row = 24;
+            if (row > max_row) row = max_row;
             if (col < 0) col = 0;
             if (col > 79) col = 79;
             vm->cur_row = row; vm->cur_col = col; vm->use_cursor_pos = true;
@@ -1161,6 +1187,9 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
             break;
         case CMD_SLEEP:
             if (sub == 0U) {
+                if (vm->gfx_active && vm->gfx_is_vga12 && !vm->gfx_double_buf && s_v12 && s_v12->flip) {
+                    s_v12->flip();
+                }
                 while (!vm->aborted && !vm->halted) {
                     if (bas_poll_abort(vm)) break;
                     if (vm->pending_key) { vm->pending_key = 0U; break; }
@@ -1195,13 +1224,27 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
         case CMD_DEF_SEG:
             vm->def_seg = sub ? (uint32_t)(int32_t)vm_pop_num(vm) : 0U;
             break;
-        case CMD_BEEP:  bas_pc_speaker(800U, 120U); break;
+        case CMD_BEEP:  bas_pc_speaker(vm, 800U, 120U); break;
         case CMD_SOUND: {
             double ticks = vm_pop_num(vm), freq = vm_pop_num(vm);
-            if (freq >= 37.0 && ticks > 0.0) bas_pc_speaker((uint32_t)freq, (uint32_t)(ticks * 55.0));
+            if (ticks > 0.0) {
+                uint32_t ms = (uint32_t)(ticks * 55.0);
+                if (freq >= 32767.0) bas_pc_speaker(vm, 0U, ms);
+                else if (freq >= 37.0 && freq <= 20000.0) bas_pc_speaker(vm, (uint32_t)freq, ms);
+            }
             break;
         }
         case CMD_PLAY:  { BasVal m = vm_pop(vm); bas_play_mml(vm, m.sval); break; }
+        case CMD_SNDVOL: {
+            int v = (int)vm_pop_num(vm);
+            if (v < 0) v = 0;
+            if (v > 15) v = 15;
+            if (s_audio && s_audio->set_volume) s_audio->set_volume((uint8_t)v);
+            break;
+        }
+        case CMD_SNDSTOP:
+            if (s_audio && s_audio->stop) s_audio->stop();
+            break;
         case CMD_KILL: {
             BasVal fn = vm_pop(vm);
             if (fn.sval[0] && s_host && s_host->cmd_del_file) s_host->cmd_del_file(fn.sval);
@@ -1403,21 +1446,32 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
             int mode = (sub >= 1U) ? (int)vm_pop_num(vm) : 0;
             bool dbuf = (sub >= 4U && p3 != p4) || (sub == 3U && p2 != p3);
             if (mode == 0) bas_gfx_leave(vm);
-            else if (mode == 256) (void)bas_gfx_enter_wh(vm, vm->newimg_w ? vm->newimg_w : 320, vm->newimg_h ? vm->newimg_h : 200, true);
+            else if (mode == 256) {
+                int nw = vm->newimg_w ? vm->newimg_w : 320;
+                int nh = vm->newimg_h ? vm->newimg_h : 200;
+                if (nw == 640 && nh == 480 && vm->newimg_mode != 256 && vm->newimg_mode != 32 && s_v12 && s_v12->enter) {
+                    (void)bas_gfx_enter_vga12(vm, true);
+                } else {
+                    (void)bas_gfx_enter_wh(vm, nw, nh, true);
+                }
+            }
             else if (mode == 7 || mode == 9 || mode == 11 || mode == 12 || mode == 13) (void)bas_gfx_enter(vm, mode, dbuf);
             break;
         }
         case CMD_PCOPY: bas_gfx_pcopy(vm); break;
         case CMD_DISPLAY:
             if (vm->gfx_active) {
-                if (!vm->gfx_double_buf && s_gfx && s_gfx->set_double_buf) { vm->gfx_double_buf = true; s_gfx->set_double_buf(true); }
+                if (!vm->gfx_double_buf) {
+                    vm->gfx_double_buf = true;
+                    if (!vm->gfx_is_vga12 && s_gfx && s_gfx->set_double_buf) s_gfx->set_double_buf(true);
+                }
                 bas_gfx_pcopy(vm);
             }
             break;
         case CMD_AUTODISPLAY:
             if (vm->gfx_active) {
                 vm->gfx_double_buf = false;
-                if (s_gfx && s_gfx->set_double_buf) s_gfx->set_double_buf(false);
+                if (!vm->gfx_is_vga12 && s_gfx && s_gfx->set_double_buf) s_gfx->set_double_buf(false);
                 bas_gfx_pcopy(vm);
             }
             break;
@@ -1524,8 +1578,10 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
             double vy1 = vm_pop_num(vm), vx1 = vm_pop_num(vm);
             if (sub & 1U) { vx1 += vm->draw_x; vy1 += vm->draw_y; }
             if (sub & 2U) { vx2 += vx1; vy2 += vy1; }
-            uint8_t *gb = (s_gfx && s_gfx->backbuf) ? s_gfx->backbuf() : NULL;
-            if (vm->gfx_active && gb) {
+            uint8_t *gb = (!vm->gfx_is_vga12 && s_gfx && s_gfx->backbuf) ? s_gfx->backbuf() : NULL;
+            bool can_get = vm->gfx_active && (vm->gfx_is_vga12 ? (s_v12 && s_v12->getpx) : (gb != NULL));
+            if (can_get) {
+                int pw = bas_gfx_phys_w(vm), ph = bas_gfx_phys_h(vm);
                 int x0 = bas_gfx_sxd(vm, vx1), y0 = bas_gfx_syd(vm, vy1);
                 int x1 = bas_gfx_sxd(vm, vx2), y1 = bas_gfx_syd(vm, vy2);
                 if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
@@ -1545,8 +1601,12 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
                         for (int r = 0; r < sh; r++) {
                             for (int c = 0; c < sw; c++) {
                                 int px = x0 + c, py = y0 + r;
-                                ar->fdata[idx++] = (double)((px >= 0 && px < BAS_GFX_W && py >= 0 && py < BAS_GFX_H)
-                                                   ? gb[(uint32_t)py * BAS_GFX_W + (uint32_t)px] : 0U);
+                                uint8_t pv = 0U;
+                                if (px >= 0 && px < pw && py >= 0 && py < ph) {
+                                    pv = vm->gfx_is_vga12 ? s_v12->getpx(px, py)
+                                                          : gb[(uint32_t)py * BAS_GFX_W + (uint32_t)px];
+                                }
+                                ar->fdata[idx++] = (double)pv;
                             }
                         }
                     }
@@ -1560,8 +1620,10 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
             if (sub & 0x10U) { vx += vm->draw_x; vy += vm->draw_y; }
             uint8_t mode = sub & 0x0FU;
             int32_t ai = bas_arr_find(vm, aname);
-            uint8_t *gb = (s_gfx && s_gfx->backbuf) ? s_gfx->backbuf() : NULL;
-            if (ai >= 0 && !vm->arrs[ai].is_str && vm->gfx_active && gb) {
+            uint8_t *gb = (!vm->gfx_is_vga12 && s_gfx && s_gfx->backbuf) ? s_gfx->backbuf() : NULL;
+            bool can_put = vm->gfx_active && (vm->gfx_is_vga12 ? (s_v12 && s_v12->getpx && s_v12->putpx) : (gb != NULL));
+            if (ai >= 0 && !vm->arrs[ai].is_str && can_put) {
+                int pw = bas_gfx_phys_w(vm), ph = bas_gfx_phys_h(vm);
                 BasArr *ar = &vm->arrs[ai];
                 uint32_t tot = bas_arr_total(ar);
                 if (tot >= 2U) {
@@ -1573,8 +1635,9 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
                             if (idx >= tot) break;
                             uint8_t src = (uint8_t)((int32_t)ar->fdata[idx++] & 0xFF);
                             int dx = sx0 + c, dy = sy0 + r;
-                            if (dx < 0 || dx >= BAS_GFX_W || dy < 0 || dy >= BAS_GFX_H) continue;
-                            uint8_t dst = gb[(uint32_t)dy * BAS_GFX_W + (uint32_t)dx];
+                            if (dx < 0 || dx >= pw || dy < 0 || dy >= ph) continue;
+                            uint8_t dst = vm->gfx_is_vga12 ? s_v12->getpx(dx, dy)
+                                                           : gb[(uint32_t)dy * BAS_GFX_W + (uint32_t)dx];
                             uint8_t outc = (mode == 1U) ? src : ((mode == 2U) ? (uint8_t)(dst | src)
                                          : ((mode == 3U) ? (uint8_t)(dst & src)
                                          : ((mode == 4U) ? (uint8_t)(~src) : (uint8_t)(dst ^ src))));
@@ -1598,10 +1661,11 @@ static void vm_exec_cmd(BasVm *vm, uint8_t cmd_id, uint8_t sub) {
             else {
                 int y2 = (int)vm_pop_num(vm), x2 = (int)vm_pop_num(vm);
                 int y1 = (int)vm_pop_num(vm), x1 = (int)vm_pop_num(vm);
-                int sx1 = (vm->gfx_virt_w == BAS_GFX_W) ? x1 : (x1 * BAS_GFX_W) / vm->gfx_virt_w;
-                int sy1 = (vm->gfx_virt_h == BAS_GFX_H) ? y1 : (y1 * BAS_GFX_H) / vm->gfx_virt_h;
-                int sx2 = (vm->gfx_virt_w == BAS_GFX_W) ? x2 : (x2 * BAS_GFX_W) / vm->gfx_virt_w;
-                int sy2 = (vm->gfx_virt_h == BAS_GFX_H) ? y2 : (y2 * BAS_GFX_H) / vm->gfx_virt_h;
+                int pw = bas_gfx_phys_w(vm), ph = bas_gfx_phys_h(vm);
+                int sx1 = (vm->gfx_virt_w == pw) ? x1 : (x1 * pw) / vm->gfx_virt_w;
+                int sy1 = (vm->gfx_virt_h == ph) ? y1 : (y1 * ph) / vm->gfx_virt_h;
+                int sx2 = (vm->gfx_virt_w == pw) ? x2 : (x2 * pw) / vm->gfx_virt_w;
+                int sy2 = (vm->gfx_virt_h == ph) ? y2 : (y2 * ph) / vm->gfx_virt_h;
                 if (sx1 > sx2) { int t = sx1; sx1 = sx2; sx2 = t; }
                 if (sy1 > sy2) { int t = sy1; sy1 = sy2; sy2 = t; }
                 vm->view_x1 = sx1; vm->view_y1 = sy1; vm->view_x2 = sx2; vm->view_y2 = sy2;

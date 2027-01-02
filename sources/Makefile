@@ -33,7 +33,7 @@ APP_BASE      := 0x00068000
 EDIT_SYS_MAX  := 0x1C000
 
 # Kernel & static PAK sources
-SRCS_K_C := kernel.c vga.c kbd.c mouse.c ata.c fdc.c fs_bffs.c fs_legacy.c fs_sysmod.c fs_apps.c \
+SRCS_K_C := kernel.c vga.c kbd.c mouse.c audio.c ata.c fdc.c fs_bffs.c fs_legacy.c fs_sysmod.c fs_apps.c \
             tui.c kheap.c idt.c sched.c mbr_data.c rm16_data.c
 OBJS_K   := entry.o isr.o $(SRCS_K_C:.c=.o)
 PAKS     := $(sort $(wildcard pak/*.pak))
@@ -44,7 +44,7 @@ PAK_LIB  := pak/bf64_paks.a
 TOOL_IMG := $(PYTHON) tools/build_img.py
 
 # Output disk images
-IMAGES   := bf64_pm32.img apps/bf64_edit.img apps/bf64_panic.img
+IMAGES   := images/bf64_pm32.img apps/bf64_edit.img apps/bf64_panic.img apps/bf64_3d.img apps/bf64_snd.img
 
 # Host test sources
 HOST_FS_SRCS := fs_bffs.c fs_legacy.c fs_sysmod.c fs_apps.c kheap.c idt.c sched.c mouse.c \
@@ -54,15 +54,22 @@ HOST_CFLAGS  := -O2 -Wall -Wextra -I. -DBF64_HOST_TEST=1
 # Auto-generated header dependency files
 DEPS := $(SRCS_K_C:.c=.d) $(OBJS_P:.o=.d) \
         os/os_sys.d os/terminal_sys.d os/setup_sys.d bf/bf_sys.d \
-        apps/edit_sys.d apps/basic_sys.d apps/html_sys.d apps/fm_sys.d \
-        apps/task_sys.d apps/help_sys.d apps/settings_sys.d apps/setup2_sys.d \
-        apps/format_sys.d apps/defrag_sys.d apps/convert_sys.d \
-        apps/editstat.d apps/bf64_edit.d apps/bf64_panic.d
+        apps/edit/edit_sys.d apps/basic/basic_sys.d apps/html/html_sys.d apps/fm/fm_sys.d \
+        apps/task/task_sys.d apps/help/help_sys.d apps/settings/settings_sys.d apps/setup2/setup2_sys.d \
+        apps/format/format_sys.d apps/defrag/defrag_sys.d apps/convert/convert_sys.d \
+        apps/bf64_edit/editstat.d apps/bf64_3d/swrend.d \
+        apps/bf64_edit/bf64_edit.d apps/bf64_panic/bf64_panic.d apps/bf64_3d/bf64_3d.d apps/bf64_snd/bf64_snd.d
 
 .SECONDARY:
-.PHONY: all check verify test rebuild clean
+.PHONY: all bump-build check verify test rebuild clean
 
-all: $(IMAGES)
+all: bump-build
+	$(MAKE) $(IMAGES)
+
+bump-build:
+ifndef NO_BUMP
+	$(TOOL_IMG) bump-build bf64.h
+endif
 
 # -----------------------------------------------------------------------------
 # Generic assembly & C rules
@@ -152,9 +159,9 @@ bf/bf_sys.bin: bf/bf_sys.elf tools/build_img.py
 # -----------------------------------------------------------------------------
 # Layer 3: Relocatable System Tools (EDIT, FM, TASK, HELP, SETTINGS, FORMAT, DEFRAG, CONVERT)
 # -----------------------------------------------------------------------------
-TOOL_SYS_BINS := apps/edit_sys.bin apps/basic_sys.bin apps/html_sys.bin apps/fm_sys.bin apps/task_sys.bin \
-                 apps/help_sys.bin apps/settings_sys.bin apps/setup2_sys.bin \
-                 apps/format_sys.bin apps/defrag_sys.bin apps/convert_sys.bin
+TOOL_SYS_BINS := apps/edit/edit_sys.bin apps/basic/basic_sys.bin apps/html/html_sys.bin apps/fm/fm_sys.bin apps/task/task_sys.bin \
+                 apps/help/help_sys.bin apps/settings/settings_sys.bin apps/setup2/setup2_sys.bin \
+                 apps/format/format_sys.bin apps/defrag/defrag_sys.bin apps/convert/convert_sys.bin
 TOOL_SYS_SRCS := $(TOOL_SYS_BINS:.bin=.c)
 
 apps/%_sys.o: apps/%_sys.c
@@ -203,46 +210,58 @@ help/atlas.hlp: $(HELP_HTM_SRCS) tools/build_img.py
 # Compressed OS Package (BF64ATLAS.PKG - PKG1 LZSS + FNV-1a)
 # -----------------------------------------------------------------------------
 bf64atlas.pkg: os/os_sys.bin os/terminal_sys.bin bf/bf_sys.bin \
-               $(TOOL_SYS_BINS) apps/editstat.pak.bin \
+               $(TOOL_SYS_BINS) apps/bf64_edit/editstat.pak.bin apps/bf64_3d/swrend.pak.bin \
                html/guide.htm help/atlas.hlp tools/build_img.py
 	$(TOOL_IMG) os-pkg $@ \
 		--file OS.SYS:os/os_sys.bin:SYSTEM \
 		--file TERMINAL.SYS:os/terminal_sys.bin:SYSTEM \
 		--file BF.SYS:bf/bf_sys.bin:TOOL \
-		--file BASIC.SYS:apps/basic_sys.bin:TOOL \
-		--file HTML.SYS:apps/html_sys.bin:TOOL \
-		--file EDIT.SYS:apps/edit_sys.bin:TOOL \
-		--file FM.SYS:apps/fm_sys.bin:TOOL \
-		--file TASK.SYS:apps/task_sys.bin:TOOL \
-		--file HELP.SYS:apps/help_sys.bin:TOOL \
-		--file SETTINGS.SYS:apps/settings_sys.bin:TOOL \
-		--file FORMAT.SYS:apps/format_sys.bin:TOOL \
-		--file DEFRAG.SYS:apps/defrag_sys.bin:TOOL \
-		--file CONVERT.SYS:apps/convert_sys.bin:TOOL \
-		--file EDITSTAT.PAK:apps/editstat.pak.bin:SYSTEM_PAK \
+		--file BASIC.SYS:apps/basic/basic_sys.bin:TOOL \
+		--file HTML.SYS:apps/html/html_sys.bin:TOOL \
+		--file EDIT.SYS:apps/edit/edit_sys.bin:TOOL \
+		--file FM.SYS:apps/fm/fm_sys.bin:TOOL \
+		--file TASK.SYS:apps/task/task_sys.bin:TOOL \
+		--file HELP.SYS:apps/help/help_sys.bin:TOOL \
+		--file SETTINGS.SYS:apps/settings/settings_sys.bin:TOOL \
+		--file FORMAT.SYS:apps/format/format_sys.bin:TOOL \
+		--file DEFRAG.SYS:apps/defrag/defrag_sys.bin:TOOL \
+		--file CONVERT.SYS:apps/convert/convert_sys.bin:TOOL \
+		--file EDITSTAT.PAK:apps/bf64_edit/editstat.pak.bin:SYSTEM_PAK \
+		--file SWREND.PAK:apps/bf64_3d/swrend.pak.bin:SYSTEM_PAK \
 		--file GUIDE.HTM:html/guide.htm:HTML \
 		--file ATLAS.HLP:help/atlas.hlp:SYSTEM_HELP
 
 # -----------------------------------------------------------------------------
 # Bootable OS & Setup Floppy Image (1.44 MB: Stage 1 + Stage 2 + BF64ATLAS.PKG)
 # -----------------------------------------------------------------------------
-bf64_pm32.img: boot.bin stage2.bin kernel.bin \
-               os/setup_sys.bin apps/setup2_sys.bin bf64atlas.pkg tools/build_img.py
+images/bf64_pm32.img: boot.bin stage2.bin kernel.bin \
+                      os/setup_sys.bin apps/setup2/setup2_sys.bin bf64atlas.pkg tools/build_img.py
+	@mkdir -p images
 	$(TOOL_IMG) os-img boot.bin stage2.bin kernel.bin $@ \
 		--sys SETUP.SYS:os/setup_sys.bin:0:ROOT \
-		--sys SETUP2.SYS:apps/setup2_sys.bin:1:SYSTEM \
+		--sys SETUP2.SYS:apps/setup2/setup2_sys.bin:1:SYSTEM \
 		--sys BF64ATLAS.PKG:bf64atlas.pkg:1:SYSTEM
 
 # -----------------------------------------------------------------------------
 # External Dynamic .pak DLL & 32-bit Apps (kalloc + R_386_32 relocatable)
 # -----------------------------------------------------------------------------
-apps/editstat.o: apps/editstat.pak
+apps/bf64_edit/editstat.o: apps/bf64_edit/editstat.pak
 	$(CC) $(CFLAGS) $(DEPFLAGS) -x c -c -o $@ $<
 
-apps/editstat.elf: apps/editstat.o apps/dynpak.ld
+apps/bf64_edit/editstat.elf: apps/bf64_edit/editstat.o apps/dynpak.ld
 	$(LD) $(LDFLAGS) --emit-relocs -T apps/dynpak.ld -o $@ $<
 
-apps/editstat.pak.bin: apps/editstat.elf tools/build_img.py
+apps/bf64_edit/editstat.pak.bin: apps/bf64_edit/editstat.elf tools/build_img.py
+	$(OBJCOPY) -O binary $< $@
+	$(TOOL_IMG) patch-pak $< $@ 0x00000000 --reloc
+
+apps/bf64_3d/swrend.o: apps/bf64_3d/swrend.pak
+	$(CC) $(CFLAGS) -O2 $(DEPFLAGS) -x c -c -o $@ $<
+
+apps/bf64_3d/swrend.elf: apps/bf64_3d/swrend.o apps/dynpak.ld
+	$(LD) $(LDFLAGS) --emit-relocs -T apps/dynpak.ld -o $@ $<
+
+apps/bf64_3d/swrend.pak.bin: apps/bf64_3d/swrend.elf tools/build_img.py
 	$(OBJCOPY) -O binary $< $@
 	$(TOOL_IMG) patch-pak $< $@ 0x00000000 --reloc
 
@@ -255,12 +274,20 @@ apps/%.elf: apps/%.o apps/app.ld
 apps/%.bin: apps/%.elf
 	$(OBJCOPY) -O binary $< $@
 
-apps/bf64_edit.img: apps/bf64_edit.elf apps/bf64_edit.bin apps/editstat.pak.bin tools/build_img.py
-	$(TOOL_IMG) app-img apps/bf64_edit.elf apps/bf64_edit.bin "BF64 Editor" $@ \
-		--load-addr 0x00000000 --reloc --pak apps/editstat.pak.bin --pak-lba 64
+apps/bf64_edit.img: apps/bf64_edit/bf64_edit.elf apps/bf64_edit/bf64_edit.bin apps/bf64_edit/editstat.pak.bin tools/build_img.py
+	$(TOOL_IMG) app-img apps/bf64_edit/bf64_edit.elf apps/bf64_edit/bf64_edit.bin "BF64 Editor" $@ \
+		--load-addr 0x00000000 --reloc --pak apps/bf64_edit/editstat.pak.bin --pak-lba 64
 
-apps/bf64_panic.img: apps/bf64_panic.elf apps/bf64_panic.bin tools/build_img.py
-	$(TOOL_IMG) app-img apps/bf64_panic.elf apps/bf64_panic.bin "BF64 Panic" $@ \
+apps/bf64_panic.img: apps/bf64_panic/bf64_panic.elf apps/bf64_panic/bf64_panic.bin tools/build_img.py
+	$(TOOL_IMG) app-img apps/bf64_panic/bf64_panic.elf apps/bf64_panic/bf64_panic.bin "BF64 Panic" $@ \
+		--load-addr 0x00000000 --reloc
+
+apps/bf64_3d.img: apps/bf64_3d/bf64_3d.elf apps/bf64_3d/bf64_3d.bin apps/bf64_3d/swrend.pak.bin tools/build_img.py
+	$(TOOL_IMG) app-img apps/bf64_3d/bf64_3d.elf apps/bf64_3d/bf64_3d.bin "BF64 3D Demo" $@ \
+		--load-addr 0x00000000 --reloc --pak apps/bf64_3d/swrend.pak.bin --pak-lba 64
+
+apps/bf64_snd.img: apps/bf64_snd/bf64_snd.elf apps/bf64_snd/bf64_snd.bin tools/build_img.py
+	$(TOOL_IMG) app-img apps/bf64_snd/bf64_snd.elf apps/bf64_snd/bf64_snd.bin "BF64 Sound Test" $@ \
 		--load-addr 0x00000000 --reloc
 
 # -----------------------------------------------------------------------------
@@ -269,19 +296,21 @@ apps/bf64_panic.img: apps/bf64_panic.elf apps/bf64_panic.bin tools/build_img.py
 check: mbr_data.c rm16_data.c
 	$(CC) $(STRICT_CFLAGS) -fsyntax-only \
 		$(SRCS_K_C) os/os_sys.c os/terminal_sys.c os/setup_sys.c bf/bf_sys.c \
-		$(TOOL_SYS_SRCS) apps/bf64_edit.c apps/bf64_panic.c
-	$(CC) $(STRICT_CFLAGS) -x c -fsyntax-only $(PAKS) apps/editstat.pak
+		$(TOOL_SYS_SRCS) apps/bf64_edit/bf64_edit.c apps/bf64_panic/bf64_panic.c apps/bf64_3d/bf64_3d.c apps/bf64_snd/bf64_snd.c
+	$(CC) $(STRICT_CFLAGS) -x c -fsyntax-only $(PAKS) apps/bf64_edit/editstat.pak apps/bf64_3d/swrend.pak
 
 verify: $(IMAGES) tools/build_img.py
-	$(TOOL_IMG) verify --os bf64_pm32.img --app apps/bf64_edit.img --app apps/bf64_panic.img
+	$(TOOL_IMG) verify --os images/bf64_pm32.img --app apps/bf64_edit.img --app apps/bf64_panic.img --app apps/bf64_3d.img --app apps/bf64_snd.img
 
-test: bf64_pm32.img
+test: images/bf64_pm32.img
 	$(CC) $(HOST_CFLAGS) tests/test_atlas_step5_6.c $(HOST_FS_SRCS) -o tests/test_atlas_step5_6.out
 	$(CC) $(HOST_CFLAGS) tests/test_debug_b3_0.c $(HOST_FS_SRCS) -o tests/test_debug_b3_0.out
 	$(CC) $(HOST_CFLAGS) tests/test_bf_sys_b3_0.c -o tests/test_bf_sys_b3_0.out
 	$(CC) $(HOST_CFLAGS) tests/test_basic_sys_b3_0.c -o tests/test_basic_sys_b3_0.out
 	$(CC) $(HOST_CFLAGS) tests/test_html_sys_b3_0.c -o tests/test_html_sys_b3_0.out
 	$(CC) $(HOST_CFLAGS) tests/test_help_sys_b3_0.c -o tests/test_help_sys_b3_0.out
+	$(CC) $(HOST_CFLAGS) tests/test_swrend_b3_0.c -o tests/test_swrend_b3_0.out
+	$(CC) $(HOST_CFLAGS) tests/test_audio_b3_0.c -o tests/test_audio_b3_0.out
 	$(CC) -O2 -Wall -Wextra -I. tests/test_setup_sys_b3_0.c -o tests/test_setup_sys_b3_0.out
 	./tests/test_atlas_step5_6.out
 	./tests/test_debug_b3_0.out
@@ -289,6 +318,8 @@ test: bf64_pm32.img
 	./tests/test_basic_sys_b3_0.out
 	./tests/test_html_sys_b3_0.out
 	./tests/test_help_sys_b3_0.out
+	./tests/test_swrend_b3_0.out
+	./tests/test_audio_b3_0.out
 	./tests/test_setup_sys_b3_0.out
 
 rebuild:
@@ -301,8 +332,9 @@ clean:
 	      os/*.o os/*.d os/*.elf os/*.bin \
 	      bf/*.o bf/*.d bf/*.elf bf/*.bin \
 	      apps/*.o apps/*.d apps/*.elf apps/*.bin apps/*.img \
+	      apps/*/*.o apps/*/*.d apps/*/*.elf apps/*/*.bin \
 	      help/atlas.hlp \
 	      tests/*.out \
-	      mbr_data.c rm16_data.c bf64atlas.pkg bf64_pm32.img
+	      mbr_data.c rm16_data.c bf64atlas.pkg bf64_pm32.img images/bf64_pm32.img
 
 -include $(DEPS)

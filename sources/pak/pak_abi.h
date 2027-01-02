@@ -178,7 +178,32 @@ typedef struct {
     void     (*hline)(int x, int y, int w, uint8_t col);
     void     (*fill_rect)(int x, int y, int w, int h, uint8_t col);
     const uint8_t *(*font_8x16)(void);
+    uint8_t  (*getpx)(int x, int y);
+    void     (*line)(int x0, int y0, int x1, int y1, uint8_t col);
+    void     (*box)(int x0, int y0, int x1, int y1, uint8_t col, bool filled);
+    void     (*circle)(int cx, int cy, int r, uint8_t col);
+    void     (*paint)(int sx, int sy, uint8_t fill_col, uint8_t border_col);
+    void     (*draw_text)(int x, int y, const char *txt, uint8_t col);
+    void     (*set_pal)(uint8_t idx, uint8_t r8, uint8_t g8, uint8_t b8);
+    void     (*blit_linear)(const uint8_t *src_640x480);
 } Vga12PakApi;
+
+/* "audio.pak" (Kernel Audio Driver: Intel ICH AC'97 PCI + Sound Blaster 16 ISA) */
+#define AUDIO_DEV_NONE   0U
+#define AUDIO_DEV_SB16   1U
+#define AUDIO_DEV_AC97   2U
+
+typedef struct {
+    uint32_t    abi_version; /* 1 */
+    uint8_t     (*device_type)(void);
+    const char *(*device_name)(void);
+    void        (*set_volume)(uint8_t vol_0_15);
+    uint8_t     (*get_volume)(void);
+    bool        (*play_pcm)(const uint8_t *pcm8, uint32_t len, uint32_t rate_hz);
+    bool        (*tone)(uint32_t freq_hz, uint32_t ms);
+    void        (*stop)(void);
+    bool        (*is_playing)(void);
+} AudioPakApi;
 
 /* "kbd.pak" */
 typedef struct {
@@ -186,6 +211,7 @@ typedef struct {
     uint16_t (*getkey)(void);
     bool     (*check_esc)(void);
     void     (*flush)(void);
+    bool     (*try_getkey)(uint16_t *out_key);
 } KbdPakApi;
 
 /* "mouse.pak" (Phase 10.4: PS/2 Mouse + IntelliMouse Wheel Driver, IRQ 12) */
@@ -240,7 +266,9 @@ typedef struct {
 /* "timing.pak" */
 typedef struct {
     uint32_t abi_version;
-    void (*delay_ms)(uint32_t ms);
+    void     (*delay_ms)(uint32_t ms);
+    uint32_t (*get_ticks)(void);
+    uint32_t (*tick_hz)(void);
 } TimingPakApi;
 
 /* "endian.pak" */

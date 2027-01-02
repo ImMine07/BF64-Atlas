@@ -32,6 +32,8 @@ static const OsHostApi    *s_host;
 static const TuiPakApi    *s_tui;
 static const VgaPakApi    *s_vga;
 static const Vga256PakApi *s_gfx;
+static const Vga12PakApi  *s_v12;
+static const AudioPakApi  *s_audio;
 static const KbdPakApi    *s_kbd;
 static const MemStrPakApi *s_ms;
 static const KHeapPakApi  *s_heap;
@@ -141,7 +143,8 @@ typedef enum {
     BI_CSRLIN, BI_POS, BI_SCREEN_FN, BI_DATE, BI_TIME,
     BI_INPUT_STR, BI_INP, BI_FRE,
     BI_MKI, BI_MKL, BI_MKS, BI_MKD, BI_CVI, BI_CVL, BI_CVS, BI_CVD,
-    BI_COMMAND, BI_ENVIRON, BI_PMAP, BI_VARPTR
+    BI_COMMAND, BI_ENVIRON, BI_PMAP, BI_VARPTR,
+    BI_SNDDEV, BI_SNDTYPE, BI_SNDVOL
 } BasBuiltinId;
 
 typedef enum {
@@ -161,6 +164,8 @@ typedef enum {
     CMD_BEEP,
     CMD_SOUND,          /* stack: freq, ticks */
     CMD_PLAY,           /* stack: mml$ */
+    CMD_SNDVOL,         /* stack: vol (0..15) */
+    CMD_SNDSTOP,        /* stop audio.pak DMA playback */
     CMD_OPEN,           /* sub_arg: mode(1..5), stack: path$, slot, rec_len */
     CMD_CLOSE,          /* sub_arg: 0=all, 1=slot_on_stack */
     CMD_SEEK,           /* stack: slot, pos */
@@ -421,6 +426,7 @@ typedef struct {
     uint8_t        vga_vsync_bit;
     bool           gfx_active;
     bool           gfx_double_buf;
+    bool           gfx_is_vga12;
     int            gfx_virt_w;
     int            gfx_virt_h;
     int            newimg_w;
@@ -434,6 +440,10 @@ typedef struct {
     double         draw_x, draw_y;
     uint8_t        draw_col;
     uint32_t       gfx_flips;
+    int            play_octave;   /* Persistent PLAY state: O0..O6 (default 4) */
+    int            play_len;      /* Persistent PLAY state: L1..L64 (default 4) */
+    int            play_tempo;    /* Persistent PLAY state: T32..T255 (default 120) */
+    uint8_t        play_art;      /* 0=MN (7/8), 1=ML (8/8), 2=MS (3/4) */
     uint32_t       gosub_stk[BAS_MAX_NEST];
     uint32_t       gosub_sp;
     BasCallFrame   call_stk[BAS_MAX_NEST];

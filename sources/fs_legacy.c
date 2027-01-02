@@ -109,7 +109,7 @@ bool fs_migrate_bf64fs_to_bffs(uint8_t dev_id, bool unify_sys_hdd, uint16_t *mig
 
     bool do_unify = (unify_sys_hdd && dev_id == 0 && di.base_lba == P2_DEFAULT_LBA);
     uint8_t *sys_img = NULL;
-    uint32_t sys_secs = fs_sys_image_sectors();
+    uint32_t sys_secs = (g_boot_info.boot_drive < 0x80) ? fs_sys_image_sectors() : P1_SECTORS;
     uint32_t sys_bytes = sys_secs * 512U;
     uint8_t *file_buf = stage_buf;
     uint32_t file_cap = stage_cap;
@@ -125,8 +125,6 @@ bool fs_migrate_bf64fs_to_bffs(uint8_t dev_id, bool unify_sys_hdd, uint16_t *mig
             if (!fs_read_floppy_sys_image(sys_img, sys_secs)) goto done;
         } else {
             /* Booted from HDD (CONVERT C:): back up clean legacy P1 from disk */
-            sys_secs = P1_SECTORS;
-            sys_bytes = P1_SECTORS * 512U;
             for (uint32_t s = 0; s < P1_SECTORS; s += 32U) {
                 uint8_t cnt = (P1_SECTORS - s > 32U) ? 32 : (uint8_t)(P1_SECTORS - s);
                 if (!ata_read_sectors(0, 1U + s, cnt, sys_img + s * 512U)) goto done;

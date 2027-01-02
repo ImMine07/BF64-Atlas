@@ -1,6 +1,48 @@
 # Changelog
 
-**BF64 Atlas**의 릴리스 변경 이력을 기록합니다.
+**BF64 Atlas**의 주요 변경 이력을 기록합니다.
+
+---
+
+## [BF64 Atlas Update] - 2027-01-02 (Build 2027.00023)
+
+### Added
+- **커널 통합 오디오 드라이버 (`audio.pak` — Intel ICH AC'97 PCI & Sound Blaster 16 ISA)**:
+  - 부팅 시(`audio_init()`) **Intel ICH AC'97**(PCI Bus `0..7`, Bus Master DMA + BDL, VRA/48 kHz 자동 보간) → **Sound Blaster 16**(ISA `0x220`/`0x240`/`0x260`, DSP v4.xx 5비트 믹서 + ISA DMA Ch1) → PC Speaker 순으로 자동 감지해 정적 팩 `"audio.pak"`(`AudioPakApi`)으로 노출 (`sources/audio.c`, `sources/tests/test_audio_b3_0.c`).
+  - 32 KB 정적 정렬 DMA 버퍼(단발 ~1.48초 @ 22050 Hz, 힙 누수 0), 정밀 Bresenham 위상 누산기, 3 ms 안티팝 페이드 인/아웃 엔벨로프 및 마스터 볼륨 제어 지원.
+- **사운드 드라이버 테스트 앱 (`sources/apps/bf64_snd/bf64_snd.c` → `sources/apps/bf64_snd.img`)**:
+  - 감지된 오디오 장치·DMA 상태·볼륨/음소거 제어, 항목별 `[PASS]`/`[FAIL]` 판정, 전체 자동 실행(`A`) 및 10종 사운드/PCM/PC 스피커 비교 테스트 제공.
+- **OS 및 `BASIC.SYS` 공식 640×480 (VGA Mode 12h) & 오디오 드라이버 통합**:
+  - `vga12.pak`(`Vga12PakApi`)에 `getpx`, `line`, `box`, `circle`, `paint`, `draw_text`, `set_pal`, `blit_linear` 프리미티브 추가.
+  - `BASIC.SYS`에서 `SCREEN 12`, `SCREEN 11`, `SCREEN _NEWIMAGE(640, 480, 12)` 실행 시 네이티브 640×480 16색(`vga12.pak`) 렌더링 지원 (`80×30` 8×16 텍스트, `GET`/`PUT`, `VIEW`/`WINDOW`/`PMAP`, `DEF SEG = &HA000`).
+  - `BASIC.SYS` `BEEP`/`SOUND`/`PLAY`를 `audio.pak`에 연동하고 `_SNDVOL`, `_SNDSTOP`, `_SNDDEV$`, `_SNDTYPE` 명령·함수 추가.
+- **현대적 3D 소프트웨어 렌더러 & 하이브리드 RTX (`SWREND.PAK` ABI v7)**:
+  - 100% 16.16 정수 고정소수점 연산 기반 OpenGL/Direct3D 스타일 MVP + Viewport 파이프라인(`mat4_perspective()`, `mat4_lookat()`, `set_proj()`, `set_viewport()`, `get_info()`, `clear_depth()`, `draw_line3d()`), 원근 보정 텍스처(`SWREND_FLAG_PERSP`), Blinn-Phong 스페큘러(`SWREND_FLAG_SPECULAR`, `SwMaterial`), 독립 Z-Write 마스크, 4×4 Bayer 디더링 지원 (`sources/apps/bf64_3d/{swrend_abi.h,swrend.pak}`, `sources/tests/test_swrend_b3_0.c`).
+  - **동적 3D 렌더 해상도 스케일링(`set_render_scale(1|2|4)`)**: 내부 해상도를 `640×480` / `320×240` / `160×120`으로 실시간 전환하며 풀해상도 HUD 선명도를 유지.
+  - **순수 메시 기반 이진 BVH 하이브리드 RTX(`SWREND_FLAG_RTX`, `set_rtx_params()`, `set_rtx_refl()`)**: 월드 공간 고정 광원, `1/z` 원근 정확 스캔라인 깊이, 255슬롯 무양자화 표면 법선 팔레트, 깊이 인식 블록 스플랫, 프로그램 제어 반사광 감쇠(`SwRtxReflParams`)로 실제 메시 간 그림자·거울 반사 구현 (`BF64ATLAS.PKG`에 `C:\SYSTEM\PAK\SWREND.PAK`로 기본 배포).
+  - 640×480 Mode 12h(`vga12->blit_linear()`) 및 320×200 Mode 13h 자동 감지 지원.
+- **640×480 인터랙티브 3D 데모 앱 (`sources/apps/bf64_3d/bf64_3d.c` → `sources/apps/bf64_3d.img`) & 비블로킹 키보드 API**:
+  - `kbd.pak`에 비블로킹 `try_getkey()` 추가.
+  - 6종 3D 씬(텍스처 중세 성, 대검+보물상자, 2,080삼각형 하이폴리 황금 성배, 토러스, UV 구, 멀티 오브젝트 궤도) + 데모 자체 8×8 반사 바닥 메시, 키보드 자유 카메라(`WASD`/`Q`/`E`/화살표/`IJKL`/`C`), 애니메이션 일시정지(`Space`/`P`), 마우스 클릭 가능 HUD 버튼(`ANIM`, `RTX`, `RES`), 반사광 감쇠 프리셋(`G`), 실시간 FPS/ms 표시기 제공.
+- **공식 PAK API 레퍼런스, 버그 트래커 및 빌드 자동화**:
+  - 정적 팩 13종·동적 팩(`swrend.pak`, `editstat.pak`) 전체 시그니처와 C 예제를 수록한 `documents/PAK_API.md` 및 `BUG_LIST.md` 신설.
+  - `build_img.py bump-build` 및 `Makefile` 자동 빌드 번호 증가(`NO_BUMP=1`로 생략 가능) 추가.
+
+### Changed
+- **`sources/apps/` 앱별 디렉터리 구조화 & 부팅 이미지 경로 분리**:
+  - 모든 시스템 도구·외부 앱·동적 `.pak` 소스를 `sources/apps/<app>/` 하위 폴더로 분류하고, OS 부팅 플로피 이미지 출력 경로를 `sources/images/bf64_pm32.img`로 분리.
+- **HTML 뷰어(`HTML.SYS`), 내장 도움말(`ATLAS.HLP`) 및 공식 문서 현행화**:
+  - `HTML.SYS`와 예제 문서(`sources/html/guide.htm`), 내장 20챕터 도움말(`sources/help/*.htm`), `README.md` 및 `documents/*.md`를 640×480 VGA 해상도와 `audio.pak`/`swrend.pak`/`BASIC.SYS` 확장 사양에 맞게 일괄 갱신.
+
+### Fixed
+- **VGA Mode 12h 플립 시 PIT 타이머 틱 누락 수정 (`sources/vga.c`)**:
+  - `vga12_flip()`의 153.6 KB 플래너 VRAM 전송 구간에서 인터럽트를 차단하던 `vga_irq_save()`(`cli`)를 `sched_lock()`/`sched_unlock()`으로 교체해 250 Hz PIT IRQ0(`g_ticks`) 누락 및 타이밍·FPS 왜곡 해소.
+- **`BASIC.SYS` 사운드 및 에디터 버그 수정 (`BUG-001` ~ `BUG-006`)**:
+  - `bas_pc_speaker()`와 `k_delay_ms()`의 PIT Ch2/포트 `0x61` 충돌 해결(PIT Ch0 커널 틱 대기로 전환), `SOUND 32767` 무음 대기, `PLAY` 상태 유지 및 `MN`/`ML`/`MS` 아티큘레이션 지원, `SCREEN 12` → `SCREEN 0` 복귀 시 커서 상태 초기화.
+  - 에디터 줄별 동적 메모리 할당 전환(512바이트 줄 절단 제거), CR 단독(`\r`) 줄바꿈 지원, 임베디드 `\0` 치환, OOM 시 무경고 부분 로드 방지.
+- **OS 코어 및 파일시스템 감사 버그 수정 (`BUG-011` ~ `BUG-018`)**:
+  - `exec_bffs_app_file()` BFFS 파일 크기 오프셋 수정(`ent + 48` → `ent + 0x08`), `vga_cur_vc()`의 `vt == 0xFFU` OOB 접근 수정, `UNINSTALL` 시 설치 바이너리 및 빈 `\APPS\<NAME>` 폴더 정리.
+  - `fs_move_file()` 동일 파일 이동 시 원본 삭제 방지 및 권한 선검사, `fs_copy_file()` 동적 버퍼 확장(최대 4 MB), `R_386_32`/`PKG1` 32비트 오버플로우 차단, `CONVERT C:` 버퍼 중첩·지연 VT `parent_tid`·`BG_CACHE` 0바이트 쓰기 드롭 수정.
 
 ---
 

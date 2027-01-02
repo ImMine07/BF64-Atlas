@@ -1319,6 +1319,24 @@ void bffs_remove_sys_legacy_in(const DriveInfo *di, uint16_t parent_id,
     }
 }
 
+bool bffs_remove_entry_in(const DriveInfo *di, uint16_t parent_id,
+                          const char *base, const char *ext, bool allow_empty_dir) {
+    uint8_t ent[BFFS_DIR_ENT_SIZE];
+    int idx = bffs_find_entry_in(di, parent_id, base, ext, false, NULL, ent);
+    if (idx < 0) return false;
+    if (ent[1] & BFFS_ATTR_DIR) {
+        if (!allow_empty_dir) return false;
+        if (bffs_dir_has_children(di, (uint16_t)(idx + 1)) != 0) return false;
+    } else {
+        uint32_t head = pak_rd32(ent + 0x04);
+        if (head >= 1U) {
+            if (!bffs_free_chain(di, head) || !bffs_fat_flush()) return false;
+        }
+    }
+    k_memset(ent, 0, sizeof(ent));
+    return bffs_write_dir_entry(di, idx, ent);
+}
+
 /* Write protected OS image C:\SYSTEM\KERNEL.SYS ([stage2] + [kernel], up to 14 MB) */
 bool bffs_write_sys_file(const DriveInfo *di, const uint8_t *stage2_buf, uint32_t stage2_bytes,
                          const uint8_t *kernel_buf, uint32_t kernel_bytes,
@@ -2530,7 +2548,7 @@ int fs_read_raw_file(const char *path, uint8_t *buf, uint32_t max_bytes, uint32_
 }
 
 int fs_write_raw_file(const char *path, const uint8_t *buf, uint32_t bytes) {
-    if (!path || !buf) return BF64_ERR_IO;
+    if (!path || (!buf && bytes > 0U)) return BF64_ERR_IO;
 
     uint8_t drv = 0;
     char raw[64];
@@ -3044,7 +3062,7 @@ static bool resolve_exec_target(const char *line, bool allow_path_search,
 
 static bool exec_bffs_app_file(const DriveInfo *di, uint16_t parent, const char *base,
                                const uint8_t ent[BFFS_DIR_ENT_SIZE]) {
-    uint32_t sz = pak_rd32(ent + 48);
+    uint32_t sz = pak_rd32(ent + 0x08);
     if (sz < 512U || sz > 512U * 1024U) {
         vga_shell_puts("error: invalid program (bad header)\n");
         return true;
@@ -3335,10 +3353,21 @@ int fs_copy_file(const char *src_path, const char *dst_path) {
     uint8_t *buf = (uint8_t *)kalloc(cap, TID_KERNEL);
     if (!buf) return BF64_ERR_NO_MEM;
     uint32_t bytes = 0U;
-    int rrc = fs_read_raw_file(src_path, buf, cap, &bytes);
-    if (rrc != BF64_OK) {
-        kfree(buf);
-        return rrc;
+    for (;;) {
+        int rrc = fs_read_raw_file(src_path, buf, cap, &bytes);
+        if (rrc != BF64_OK) {
+            kfree(buf);
+            return rrc;
+        }
+        if (bytes < cap || cap >= (4U * 1024U * 1024U)) break;
+        uint32_t ncap = cap * 2U;
+        uint8_t *nb = (uint8_t *)krealloc(buf, ncap, TID_KERNEL);
+        if (!nb) {
+            kfree(buf);
+            return BF64_ERR_NO_MEM;
+        }
+        buf = nb;
+        cap = ncap;
     }
     int wrc = fs_write_raw_file(dst_path, buf, bytes);
     kfree(buf);
@@ -3347,21 +3376,22 @@ int fs_copy_file(const char *src_path, const char *dst_path) {
 
 int fs_move_file(const char *src_path, const char *dst_path) {
     if (!src_path || !src_path[0] || !dst_path || !dst_path[0]) return BF64_ERR_INVALID;
-    int crc = fs_copy_file(src_path, dst_path);
-    if (crc != BF64_OK) return crc;
 
-    /* Remove source file (enforces KERN/SYS/IN-USE/RO rules) */
-    uint8_t sdrv = 0;
-    char sraw[64];
+    /* Validate source drive, permissions, and same-file check BEFORE copying */
+    uint8_t sdrv = 0, ddrv = 0;
+    char sraw[64], draw[64];
     if (!parse_drive_raw_path(src_path, &sdrv, sraw, NULL) || !sraw[0]) return BF64_ERR_INVALID;
-    DriveInfo sdi;
+    if (!parse_drive_raw_path(dst_path, &ddrv, draw, NULL) || !draw[0]) return BF64_ERR_INVALID;
+
+    DriveInfo sdi, ddi;
     if (!fs_probe_drive(sdrv, &sdi) || !sdi.formatted || sdi.fs_type != FS_BFFS) return BF64_ERR_IO;
     if (sdi.hw_ro) return BF64_ERR_HW_RO;
-    if (sdi.sw_ro) return BF64_ERR_RO;
+    if (sdi.sw_ro && !fs_has_sys_priv()) return BF64_ERR_RO;
+    if (!fs_probe_drive(ddrv, &ddi) || !ddi.formatted || ddi.fs_type != FS_BFFS) return BF64_ERR_IO;
 
     sched_lock();
-    uint16_t spar = 0;
-    char sbase[25], sext[9];
+    uint16_t spar = 0, dpar = 0;
+    char sbase[25], sext[9], dbase[25], dext[9];
     uint8_t sent[BFFS_DIR_ENT_SIZE];
     int sidx = -1;
     if (resolve_bffs_file_path(&sdi, sdrv, sraw, &spar, sbase, sext)) {
@@ -3374,6 +3404,27 @@ int fs_move_file(const char *src_path, const char *dst_path) {
     if ((sent[1] & BFFS_ATTR_KERN) && !fs_has_kern_priv()) { sched_unlock(); return BF64_ERR_ACCESS; }
     if ((sent[1] & BFFS_ATTR_SYS)  && !fs_has_sys_priv())  { sched_unlock(); return BF64_ERR_ACCESS; }
     if (fs_inuse_check(sdrv, spar, sbase, sext))           { sched_unlock(); return BF64_ERR_IN_USE; }
+
+    /* Same-file move is a safe no-op (prevents deleting the file after self-overwrite) */
+    if (resolve_bffs_file_path(&ddi, ddrv, draw, &dpar, dbase, dext)) {
+        if (sdrv == ddrv && spar == dpar &&
+            k_strcasecmp(sbase, dbase) == 0 && k_strcasecmp(sext, dext) == 0) {
+            sched_unlock();
+            return BF64_OK;
+        }
+    }
+    sched_unlock();
+
+    int crc = fs_copy_file(src_path, dst_path);
+    if (crc != BF64_OK) return crc;
+
+    /* Remove source file after verified copy */
+    sched_lock();
+    sidx = bffs_find_entry_in(&sdi, spar, sbase, sext, false, NULL, sent);
+    if (sidx < 0 || (sent[1] & BFFS_ATTR_DIR)) {
+        sched_unlock();
+        return BF64_ERR_NOT_FOUND;
+    }
     bffs_fat_invalidate();
     if (!bffs_free_chain(&sdi, pak_rd32(sent + 0x04)) || !bffs_fat_flush()) {
         sched_unlock();

@@ -1,5 +1,5 @@
 #ifndef BF64_HOST_TEST
-#include "../bf64.h"
+#include "../../bf64.h"
 #else
 #include <stdint.h>
 #include <stddef.h>

@@ -59,7 +59,9 @@ VConsole *vga_get_vc(uint8_t vt) {
 }
 
 VConsole *vga_cur_vc(void) {
-    return &s_vcs[sched_current_vt()];
+    uint8_t vt = sched_current_vt();
+    if (vt >= VC_COUNT) return NULL;
+    return &s_vcs[vt];
 }
 
 uint8_t vga_active_vt(void) {
@@ -814,11 +816,184 @@ void vga12_fill_rect(int x, int y, int w, int h, uint8_t col) {
     for (int cy = y0; cy <= y1; cy++) vga12_hline(x, cy, w, col);
 }
 
+uint8_t vga12_getpx(int x, int y) {
+    if (!s_vga12_active || !s_vga12_buf) return 0U;
+    if (x < 0 || x >= VGA12_W || y < 0 || y >= VGA12_H) return 0U;
+    uint32_t off = (uint32_t)y * VGA12_STRIDE + (uint32_t)(x >> 3);
+    uint8_t mask = (uint8_t)(0x80U >> (x & 7));
+    uint8_t col = 0U;
+    for (uint32_t p = 0; p < 4U; p++) {
+        if (s_vga12_buf[p * VGA12_PLANE + off] & mask) col |= (uint8_t)(1U << p);
+    }
+    return col;
+}
+
+void vga12_line(int x0, int y0, int x1, int y1, uint8_t col) {
+    if (!s_vga12_active || !s_vga12_buf) return;
+    if (y0 == y1) {
+        if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+        vga12_hline(x0, y0, x1 - x0 + 1, col);
+        return;
+    }
+    int dx = (x1 > x0) ? (x1 - x0) : (x0 - x1);
+    int sx = (x0 < x1) ? 1 : -1;
+    int dy = -((y1 > y0) ? (y1 - y0) : (y0 - y1));
+    int sy = (y0 < y1) ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        vga12_putpx(x0, y0, col);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = err * 2;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void vga12_box(int x0, int y0, int x1, int y1, uint8_t col, bool filled) {
+    if (!s_vga12_active || !s_vga12_buf) return;
+    if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
+    if (filled) {
+        vga12_fill_rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, col);
+    } else {
+        vga12_hline(x0, y0, x1 - x0 + 1, col);
+        vga12_hline(x0, y1, x1 - x0 + 1, col);
+        for (int y = y0; y <= y1; y++) {
+            vga12_putpx(x0, y, col);
+            vga12_putpx(x1, y, col);
+        }
+    }
+}
+
+void vga12_circle(int cx, int cy, int r, uint8_t col) {
+    if (!s_vga12_active || !s_vga12_buf || r < 0) return;
+    if (r == 0) { vga12_putpx(cx, cy, col); return; }
+    int x = r, y = 0, err = 1 - x;
+    while (x >= y) {
+        vga12_putpx(cx + x, cy + y, col); vga12_putpx(cx + y, cy + x, col);
+        vga12_putpx(cx - y, cy + x, col); vga12_putpx(cx - x, cy + y, col);
+        vga12_putpx(cx - x, cy - y, col); vga12_putpx(cx - y, cy - x, col);
+        vga12_putpx(cx + y, cy - x, col); vga12_putpx(cx + x, cy - y, col);
+        y++;
+        if (err < 0) err += 2 * y + 1;
+        else { x--; err += 2 * (y - x) + 1; }
+    }
+}
+
+void vga12_paint(int sx, int sy, uint8_t fill_col, uint8_t border_col) {
+    if (!s_vga12_active || !s_vga12_buf) return;
+    if (sx < 0 || sx >= VGA12_W || sy < 0 || sy >= VGA12_H) return;
+    fill_col &= 0x0FU;
+    border_col &= 0x0FU;
+    uint8_t start_c = vga12_getpx(sx, sy);
+    if (start_c == fill_col || start_c == border_col) return;
+
+    const uint32_t max_stk = 16384U;
+    uint32_t *stk = (uint32_t *)kalloc(max_stk * (uint32_t)sizeof(uint32_t), TID_KERNEL);
+    if (!stk) return;
+    uint32_t sp = 0U, iter = 0U;
+    stk[sp++] = ((uint32_t)(uint16_t)sy << 16) | (uint32_t)(uint16_t)sx;
+    while (sp > 0U && iter < 65536U) {
+        iter++;
+        uint32_t pt = stk[--sp];
+        int x = (int)(pt & 0xFFFFU);
+        int y = (int)(pt >> 16);
+        uint8_t cur_c = vga12_getpx(x, y);
+        if (cur_c == border_col || cur_c == fill_col) continue;
+        int lx = x;
+        while (lx > 0) {
+            uint8_t c = vga12_getpx(lx - 1, y);
+            if (c == border_col || c == fill_col) break;
+            lx--;
+        }
+        int rx = x;
+        while (rx + 1 < VGA12_W) {
+            uint8_t c = vga12_getpx(rx + 1, y);
+            if (c == border_col || c == fill_col) break;
+            rx++;
+        }
+        vga12_hline(lx, y, rx - lx + 1, fill_col);
+        for (int dir = -1; dir <= 1; dir += 2) {
+            int ny = y + dir;
+            if (ny < 0 || ny >= VGA12_H) continue;
+            bool in_span = false;
+            for (int cx = lx; cx <= rx; cx++) {
+                uint8_t c = vga12_getpx(cx, ny);
+                if (c != border_col && c != fill_col) {
+                    if (!in_span && sp < max_stk) {
+                        stk[sp++] = ((uint32_t)(uint16_t)ny << 16) | (uint32_t)(uint16_t)cx;
+                        in_span = true;
+                    }
+                } else {
+                    in_span = false;
+                }
+            }
+        }
+    }
+    kfree(stk);
+}
+
+void vga12_draw_text(int x, int y, const char *txt, uint8_t col) {
+    if (!s_vga12_active || !s_vga12_buf || !txt) return;
+    const uint8_t *font = vga12_font_8x16();
+    if (!font) return;
+    int cx = x;
+    while (*txt) {
+        uint8_t ch = (uint8_t)*txt++;
+        const uint8_t *glyph = font + (uint32_t)ch * 32U;
+        for (int row = 0; row < 16; row++) {
+            uint8_t bits = glyph[row];
+            if (!bits) continue;
+            for (int bit = 0; bit < 8; bit++) {
+                if (bits & (uint8_t)(0x80U >> bit)) {
+                    vga12_putpx(cx + bit, y + row, col);
+                }
+            }
+        }
+        cx += 8;
+    }
+}
+
+void vga12_set_pal(uint8_t idx, uint8_t r8, uint8_t g8, uint8_t b8) {
+    /* Standard VGA Mode 12h EGA-to-DAC palette mapping for indices 0..15 */
+    static const uint8_t k_ega_dac[16] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07,
+        0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F
+    };
+    uint8_t dac_idx = k_ega_dac[idx & 0x0FU];
+    outb(0x3C8, dac_idx);
+    outb(0x3C9, (uint8_t)(r8 >> 2));
+    outb(0x3C9, (uint8_t)(g8 >> 2));
+    outb(0x3C9, (uint8_t)(b8 >> 2));
+}
+
+void vga12_blit_linear(const uint8_t *src) {
+    sched_heartbeat();
+    if (!s_vga12_active || !s_vga12_buf || !src) return;
+    uint8_t *p0 = s_vga12_buf;
+    uint8_t *p1 = s_vga12_buf + VGA12_PLANE;
+    uint8_t *p2 = s_vga12_buf + VGA12_PLANE * 2U;
+    uint8_t *p3 = s_vga12_buf + VGA12_PLANE * 3U;
+    for (uint32_t i = 0; i < VGA12_PLANE; i++) {
+        const uint8_t *s = src + (i << 3);
+        uint8_t b0 = 0U, b1 = 0U, b2 = 0U, b3 = 0U;
+        for (uint32_t k = 0; k < 8U; k++) {
+            uint8_t c = s[k];
+            b0 = (uint8_t)((b0 << 1) | (c & 1U));
+            b1 = (uint8_t)((b1 << 1) | ((c >> 1) & 1U));
+            b2 = (uint8_t)((b2 << 1) | ((c >> 2) & 1U));
+            b3 = (uint8_t)((b3 << 1) | ((c >> 3) & 1U));
+        }
+        p0[i] = b0; p1[i] = b1; p2[i] = b2; p3[i] = b3;
+    }
+}
+
 void vga12_flip(void) {
     sched_heartbeat();
     if (!s_vga12_active || !s_vga12_buf) return;
     vga_wait_vsync();
-    uint32_t fl = vga_irq_save();
+    /* Lock scheduler (prevents preemption/VGA reg race) while keeping PIT IRQ0 enabled */
+    sched_lock();
     /* Standard VGA Write Mode 0, no Set/Reset, full bit mask */
     outb(0x3CE, 0x01); outb(0x3CF, 0x00);
     outb(0x3CE, 0x03); outb(0x3CF, 0x00);
@@ -865,7 +1040,7 @@ void vga12_flip(void) {
         }
     }
     outb(0x3C4, 0x02); outb(0x3C5, 0x0F);
-    vga_irq_restore(fl);
+    sched_unlock();
 }
 
 bool vga12_enter(void) {

@@ -86,14 +86,35 @@ static const Vga12PakApi s_vga12_api = {
     vga12_putpx,
     vga12_hline,
     vga12_fill_rect,
-    vga12_font_8x16
+    vga12_font_8x16,
+    vga12_getpx,
+    vga12_line,
+    vga12_box,
+    vga12_circle,
+    vga12_paint,
+    vga12_draw_text,
+    vga12_set_pal,
+    vga12_blit_linear
+};
+
+static const AudioPakApi s_audio_api = {
+    BF64_PAK_ABI_VER,
+    audio_device_type,
+    audio_device_name,
+    audio_set_volume,
+    audio_get_volume,
+    audio_play_pcm,
+    audio_tone,
+    audio_stop,
+    audio_is_playing
 };
 
 static const KbdPakApi s_kbd_api = {
     BF64_PAK_ABI_VER,
     kbd_getkey,
     kbd_check_esc,
-    kbd_flush
+    kbd_flush,
+    kbd_try_getkey
 };
 
 static const MousePakApi s_mouse_api = {
@@ -129,7 +150,9 @@ static const FsPakApi s_fs_api = {
 
 static const TimingPakApi s_timing_api = {
     BF64_PAK_ABI_VER,
-    k_delay_ms
+    k_delay_ms,
+    k_get_ticks,
+    k_tick_hz
 };
 
 static const EndianPakApi s_endian_api = {
@@ -337,7 +360,7 @@ static bool apply_r_386_32_relocs(uint8_t *buf, uint32_t img_sz, uint32_t reloc_
     uint32_t base_addr = (uint32_t)(uintptr_t)buf;
     for (uint32_t i = 0; i < reloc_cnt; i++) {
         uint32_t roff = pak_rd32(buf + reloc_off + i * 4U);
-        if (roff + 4U > img_sz) return false;
+        if (img_sz < 4U || roff > img_sz - 4U) return false;
         uint32_t val = pak_rd32(buf + roff);
         pak_wr32(buf + roff, val + base_addr);
     }
@@ -431,8 +454,10 @@ static const void *pak_reg_load_disk(uint8_t dev_id, uint32_t lba, uint32_t max_
     if (hdr.load_addr == 0U) {
         uint32_t file_bytes = img_size;
         if (hdr.reloc_count > 0U) {
-            if (hdr.reloc_off < img_size || hdr.reloc_count > 65536U) return NULL;
-            file_bytes = hdr.reloc_off + hdr.reloc_count * 4U;
+            uint32_t rbytes = hdr.reloc_count * 4U;
+            if (hdr.reloc_off < img_size || hdr.reloc_count > 65536U ||
+                hdr.reloc_off > 256U * 1024U || rbytes > 256U * 1024U - hdr.reloc_off) return NULL;
+            file_bytes = hdr.reloc_off + rbytes;
         }
         if (file_bytes > 256U * 1024U) return NULL;
         uint32_t need_secs = (file_bytes + 511U) >> 9;
@@ -526,6 +551,7 @@ void pak_registry_init(void) {
     pak_reg_add("vga.pak",    &s_vga_api,    BF64_PAK_ABI_VER, PAK_FLAG_STATIC);
     pak_reg_add("vga256.pak", &s_vga256_api, BF64_PAK_ABI_VER, PAK_FLAG_STATIC);
     pak_reg_add("vga12.pak",  &s_vga12_api,  BF64_PAK_ABI_VER, PAK_FLAG_STATIC);
+    pak_reg_add("audio.pak",  &s_audio_api,  BF64_PAK_ABI_VER, PAK_FLAG_STATIC);
     pak_reg_add("kbd.pak",    &s_kbd_api,    BF64_PAK_ABI_VER, PAK_FLAG_STATIC);
     pak_reg_add("mouse.pak",  &s_mouse_api,  BF64_PAK_ABI_VER, PAK_FLAG_STATIC);
     pak_reg_add("memstr.pak", &s_memstr_api, BF64_PAK_ABI_VER, PAK_FLAG_STATIC);

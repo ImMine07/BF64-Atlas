@@ -1,14 +1,14 @@
-#include "../bf64.h"
+#include "../../bf64.h"
 
 /* =========================================================================
- * BF64 Atlas b3.0 - Standalone Disk Format Utility (C:\TOOL\FORMAT.SYS)
+ * BF64 Atlas b3.0 - Standalone BFFS Migration Utility (C:\TOOL\CONVERT.SYS)
  *   - Relocatable SYS1 tool (kalloc + R_386_32)
  * ========================================================================= */
 
 const SysBinHeader g_sys_hdr __attribute__((section(".sys_hdr"), used)) = {
     SYS1_MAGIC,
     SYS1_ABI_VER,
-    "FORMAT.SYS",
+    "CONVERT.SYS",
     0, /* relocatable */
     0,
     0,
@@ -23,7 +23,7 @@ static const VgaPakApi    *s_vga;
 static const KbdPakApi    *s_kbd;
 static const MemStrPakApi *s_ms;
 
-static void fmt_phase_cb(const char *msg) {
+static void conv_phase_cb(const char *msg) {
     s_vga->fill_rect(11, 10, 11, 69, ' ', SM_TEXT);
     s_vga->print_center(11, msg, SM_HDR);
 }
@@ -41,8 +41,8 @@ static bool parse_drive_arg(const char *arg, char *out_ltr) {
 static int select_drive(DriveInfo drvs[MAX_ALL_DRIVES]) {
     int cnt = 0, sel = 0, top = 0;
     for (;;) {
-        s_tui->draw_base(BF64_OS_NAME " - Disk Format Utility", "Scanning storage devices... Please wait.");
-        s_tui->draw_dialog("Disk Format Utility");
+        s_tui->draw_base(BF64_OS_NAME " - BFFS Migration Utility", "Scanning storage devices... Please wait.");
+        s_tui->draw_dialog("BF64FS -> BFFS Migration");
         s_vga->print_center(11, "Scanning IDE, SATA, and Floppy drives...", SM_HDR);
         s_host->ata_rescan();
         cnt = 0;
@@ -57,9 +57,9 @@ static int select_drive(DriveInfo drvs[MAX_ALL_DRIVES]) {
             if (sel < top) top = sel;
             if (sel >= top + 6) top = sel - 5;
 
-            s_tui->draw_base(BF64_OS_NAME " - Disk Format Utility", "UP/DOWN=Select   ENTER=Continue   R=Refresh   ESC=Close");
-            s_tui->draw_dialog("Disk Format Utility");
-            s_vga->print_center(7, "Select a volume and press ENTER to format.", SM_YEL);
+            s_tui->draw_base(BF64_OS_NAME " - BFFS Migration Utility", "UP/DOWN=Select   ENTER=Continue   R=Refresh   ESC=Close");
+            s_tui->draw_dialog("BF64FS -> BFFS Migration");
+            s_vga->print_center(7, "Select a legacy BF64FS volume to migrate to BFFS.", SM_YEL);
             s_vga->print_at(9, 12, "AVAILABLE VOLUMES (FILE SYSTEM, USED/TOTAL KB):", SM_HDR);
 
             if (cnt == 0) {
@@ -87,64 +87,36 @@ static int select_drive(DriveInfo drvs[MAX_ALL_DRIVES]) {
     }
 }
 
-static bool format_one_drive(const DriveInfo *di) {
-    bool is_sys_priv = (s_host->cur_priv && s_host->cur_priv() >= PRIV_SYSTEM);
-    if (di->ata_idx == 0 && !is_sys_priv) {
-        s_tui->notice("ERROR: C: is the protected System Drive.", SM_RED,
-                      "Use SYSTEM FORMAT C: or boot Setup floppy.", SM_YEL);
-        return false;
+static void convert_one_drive(const DriveInfo *di) {
+    if (!di->formatted || di->fs_type != FS_BF64FS) {
+        s_tui->notice("This drive is not a legacy BF64FS volume.", SM_YEL,
+                      "Only legacy BF64FS volumes need conversion.", SM_TEXT);
+        return;
     }
-    if ((di->is_bf64exec || di->is_bf64app) && !is_sys_priv) {
-        s_tui->notice("ERROR: Protected bf64exec / bf64app media!", SM_RED,
-                      "Use SYSTEM FORMAT to override media protection.", SM_YEL);
-        return false;
+    bool unify = (di->ata_idx == 0 && di->base_lba == P2_DEFAULT_LBA);
+    if (!s_tui->confirm_window(BF64_OS_NAME " - BFFS Migration Utility", "Migrate BF64FS -> BFFS",
+                               "All existing files will be preserved in RAM and migrated.",
+                               unify ? "C: will be upgraded to a Unified BFFS System Disk."
+                                     : "The volume will be converted to BFFS (4 KB clusters).",
+                               "Proceed with BFFS migration? [Y/N]",
+                               "Y=Migrate   N/ESC=Cancel")) {
+        return;
     }
-
-    int mode = 0;
-    for (;;) {
-        s_tui->draw_dialog("Format Options");
-        char h[48];
-        int p = 0; h[0] = 0;
-        s_ms->sb_append(h, &p, (int)sizeof(h), "Target Drive: ");
-        s_ms->sb_char(h, &p, (int)sizeof(h), di->letter);
-        s_ms->sb_append(h, &p, (int)sizeof(h), ":  (BFFS v1, 4 KB Clusters)");
-        s_vga->print_center(8, h, SM_HDR);
-        s_tui->draw_2opt(mode, "[1] Quick Format (BFFS)", "[2] Full Format (Zero + Verify)");
-        s_tui->draw_status("UP/DOWN=Select   ENTER/1/2=Continue   ESC=Back");
-        uint16_t k = s_kbd->getkey();
-        if (k == KEY_ESC) return false;
-        if (k == KEY_UP) mode = 0;
-        else if (k == KEY_DOWN) mode = 1;
-        else if (k == '1') mode = 0;
-        else if (k == '2') mode = 1;
-        else if (k == KEY_ENTER) break;
-    }
-
-    if (!s_tui->confirm_window(BF64_OS_NAME " - Disk Format Utility",
-                               di->ata_idx == 0 ? "Confirm SYSTEM Format (C:)" : "Confirm Format",
-                               di->ata_idx == 0
-                                   ? "WARNING: Formatting C: erases OS files (" BFFS_SYS_FILENAME ", OS.SYS)!"
-                                   : "WARNING: All files on this drive will be erased!",
-                               "The volume will be formatted using BFFS v1.",
-                               "Proceed with BFFS format? [Y/N]",
-                               "Y=Format   N/ESC=Cancel")) {
-        return false;
-    }
-
-    s_tui->draw_dialog("Formatting Volume...");
+    s_tui->draw_dialog("Migrating to BFFS...");
     s_tui->draw_bar_frame();
     s_host->tui_set_bar_label("Progress: ");
-    uint16_t files_out = 0;
-    bool ok = s_host->fs_format_drive(di->ata_idx, di->base_lba, di->total_sectors, (mode == 1),
-                                      &files_out, fmt_phase_cb, s_tui->update_bar);
+    uint16_t mig = 0;
+    bool ok = s_host->fs_migrate_bf64fs_to_bffs(di->ata_idx, unify, &mig, conv_phase_cb, s_tui->update_bar);
     if (ok) {
-        s_tui->notice("BFFS format completed successfully.", SM_GRN,
-                      "Press any key to continue.", SM_YEL);
+        char msg[56];
+        int p = 0; msg[0] = 0;
+        s_ms->sb_append(msg, &p, (int)sizeof(msg), "Migration complete! Files migrated: ");
+        s_ms->sb_u32(msg, &p, (int)sizeof(msg), mig);
+        s_tui->notice(msg, SM_GRN, "Press any key to continue.", SM_YEL);
     } else {
-        s_tui->notice("ERROR: Format failed (I/O or media error).", SM_RED,
+        s_tui->notice("ERROR: BFFS migration failed.", SM_RED,
                       "Press any key to continue.", SM_YEL);
     }
-    return ok;
 }
 
 int sys_init(const OsHostApi *host, const char *args) {
@@ -169,9 +141,9 @@ int sys_init(const OsHostApi *host, const char *args) {
             s_vga->shell_puts("error: device not found\n");
             return 0;
         }
-        s_tui->draw_base(BF64_OS_NAME " - Disk Format Utility", "Disk Format Utility");
-        s_tui->draw_dialog("Disk Format Utility");
-        (void)format_one_drive(&di);
+        s_tui->draw_base(BF64_OS_NAME " - BFFS Migration Utility", "BF64FS -> BFFS Converter");
+        s_tui->draw_dialog("BF64FS -> BFFS Migration");
+        convert_one_drive(&di);
         return 1;
     }
 
@@ -179,7 +151,7 @@ int sys_init(const OsHostApi *host, const char *args) {
     for (;;) {
         int idx = select_drive(drvs);
         if (idx < 0) break;
-        (void)format_one_drive(&drvs[idx]);
+        convert_one_drive(&drvs[idx]);
     }
     return 1;
 }

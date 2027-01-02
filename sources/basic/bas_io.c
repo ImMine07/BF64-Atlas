@@ -31,12 +31,18 @@ static bool bas_vmem_ensure(BasVm *vm, uint32_t addr) {
 }
 
 static uint8_t bas_peek(BasVm *vm, uint32_t addr) {
-    /* DOS VGA Mode 13h VRAM direct read (DEF SEG = &HA000) */
-    if (vm->def_seg == 0xA000U && addr < BAS_GFX_BYTES) {
-        if (vm->gfx_active && s_gfx) {
-            return s_gfx->getpx((int)(addr % BAS_GFX_W), (int)(addr / BAS_GFX_W));
+    /* DOS VGA VRAM direct read (DEF SEG = &HA000 -> vga12.pak or vga256.pak) */
+    if (vm->def_seg == 0xA000U) {
+        if (vm->gfx_active && vm->gfx_is_vga12 && s_v12 && s_v12->getpx &&
+            addr < (uint32_t)(VGA12_W * VGA12_H)) {
+            return s_v12->getpx((int)(addr % (uint32_t)VGA12_W), (int)(addr / (uint32_t)VGA12_W));
         }
-        return 0U;
+        if (addr < BAS_GFX_BYTES) {
+            if (vm->gfx_active && !vm->gfx_is_vga12 && s_gfx) {
+                return s_gfx->getpx((int)(addr % BAS_GFX_W), (int)(addr / BAS_GFX_W));
+            }
+            return 0U;
+        }
     }
     /* DOS 80x25 Text VRAM shadow read (DEF SEG = &HB800) */
     uint32_t a = vm->def_seg ? (vm->def_seg * 16U + addr) : addr;
@@ -65,12 +71,19 @@ static uint8_t bas_peek(BasVm *vm, uint32_t addr) {
 }
 
 static void bas_poke(BasVm *vm, uint32_t addr, uint8_t val) {
-    /* DOS VGA Mode 13h VRAM direct write (DEF SEG = &HA000) */
-    if (vm->def_seg == 0xA000U && addr < BAS_GFX_BYTES) {
-        if (vm->gfx_active && s_gfx) {
-            s_gfx->putpx((int)(addr % BAS_GFX_W), (int)(addr / BAS_GFX_W), val);
+    /* DOS VGA VRAM direct write (DEF SEG = &HA000 -> vga12.pak or vga256.pak) */
+    if (vm->def_seg == 0xA000U) {
+        if (vm->gfx_active && vm->gfx_is_vga12 && s_v12 && s_v12->putpx &&
+            addr < (uint32_t)(VGA12_W * VGA12_H)) {
+            s_v12->putpx((int)(addr % (uint32_t)VGA12_W), (int)(addr / (uint32_t)VGA12_W), val & 0x0FU);
+            return;
         }
-        return;
+        if (addr < BAS_GFX_BYTES) {
+            if (vm->gfx_active && !vm->gfx_is_vga12 && s_gfx) {
+                s_gfx->putpx((int)(addr % BAS_GFX_W), (int)(addr / BAS_GFX_W), val);
+            }
+            return;
+        }
     }
     /* DOS 80x25 Text VRAM direct write (DEF SEG = &HB800) */
     if (vm->def_seg == 0xB800U && addr < 4000U) {
@@ -151,31 +164,38 @@ static void bas_print_str(BasVm *vm, const char *s) {
     if (!s) return;
     if (vm->gfx_active) {
         uint8_t col = (vm->fg_color != 0U) ? vm->fg_color : 15U;
+        int max_cols = vm->gfx_is_vga12 ? 80 : 40;
+        int max_rows = vm->gfx_is_vga12 ? 30 : 25;
+        int cell_h   = vm->gfx_is_vga12 ? 16 : 8;
         for (size_t i = 0; s[i]; i++) {
             if (s[i] == '\n') {
                 vm->cur_row++; vm->cur_col = 0;
-                if (vm->cur_row >= 25) vm->cur_row = 0;
+                if (vm->cur_row >= max_rows) vm->cur_row = 0;
             } else if (s[i] == '\r') {
                 vm->cur_col = 0;
             } else if (s[i] == '\b') {
                 if (vm->cur_col > 0) vm->cur_col--;
-                else if (vm->cur_row > 0) { vm->cur_row--; vm->cur_col = 39; }
+                else if (vm->cur_row > 0) { vm->cur_row--; vm->cur_col = max_cols - 1; }
             } else {
-                if (vm->cur_row >= 0 && vm->cur_row < 25 && vm->cur_col >= 0 && vm->cur_col < 40) {
-                    if (s_gfx && s_gfx->box) {
-                        int gx = vm->cur_col * 8, gy = vm->cur_row * 8;
-                        s_gfx->box(gx, gy, gx + 7, gy + 7, vm->bg_color, true);
-                    }
+                if (vm->cur_row >= 0 && vm->cur_row < max_rows && vm->cur_col >= 0 && vm->cur_col < max_cols) {
+                    int gx = vm->cur_col * 8, gy = vm->cur_row * cell_h;
                     char ch[2] = { s[i], 0 };
-                    if (s_gfx && s_gfx->draw_text) s_gfx->draw_text(vm->cur_col * 8, vm->cur_row * 8, ch, col);
+                    if (vm->gfx_is_vga12 && s_v12) {
+                        if (s_v12->fill_rect) s_v12->fill_rect(gx, gy, 8, 16, vm->bg_color & 0x0FU);
+                        if (s_v12->draw_text) s_v12->draw_text(gx, gy, ch, col & 0x0FU);
+                    } else if (s_gfx) {
+                        if (s_gfx->box) s_gfx->box(gx, gy, gx + 7, gy + 7, vm->bg_color, true);
+                        if (s_gfx->draw_text) s_gfx->draw_text(gx, gy, ch, col);
+                    }
                 }
                 vm->cur_col++;
-                if (vm->cur_col >= 40) {
+                if (vm->cur_col >= max_cols) {
                     vm->cur_col = 0; vm->cur_row++;
-                    if (vm->cur_row >= 25) vm->cur_row = 0;
+                    if (vm->cur_row >= max_rows) vm->cur_row = 0;
                 }
             }
         }
+        if (vm->gfx_is_vga12 && !vm->gfx_double_buf && s_v12 && s_v12->flip) s_v12->flip();
         return;
     }
     if (vm->use_cursor_pos) {

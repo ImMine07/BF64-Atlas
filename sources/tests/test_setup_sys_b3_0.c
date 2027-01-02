@@ -94,7 +94,7 @@ static const VgaPakApi g_vga_api = {
     1, mock_cursor_enable, mock_cursor_set, mock_fill_rect, mock_draw_box,
     mock_print_at, mock_print_center, mock_shell_putchar, mock_shell_puts
 };
-static const KbdPakApi g_kbd_api = { 1, mock_getkey, mock_check_esc, mock_flush };
+static const KbdPakApi g_kbd_api = { 1, mock_getkey, mock_check_esc, mock_flush, NULL };
 static const TuiPakApi g_tui_api = {
     1, mock_draw_base, mock_draw_dialog, mock_clear_dialog, mock_draw_status,
     mock_draw_2opt, mock_draw_menu_row, mock_draw_bar_frame, mock_update_bar,

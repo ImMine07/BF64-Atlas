@@ -633,6 +633,28 @@ def cmd_help_pkg(args: argparse.Namespace) -> None:
     print(f"Built {args.output}: BHP1 '{args.title}', {len(entries)} topics, {total_size} B")
 
 
+def cmd_bump_build(args: argparse.Namespace) -> None:
+    import re
+    with open(args.header, "r", encoding="utf-8") as f:
+        text = f.read()
+    m_yr = re.search(r"(#define\s+BF64_BUILD_YEAR\s+)(\d+)", text)
+    m_sq = re.search(r"(#define\s+BF64_BUILD_SEQ\s+)(\d+)", text)
+    if not m_yr or not m_sq:
+        sys.exit(f"ERROR: {args.header} missing BF64_BUILD_YEAR / BF64_BUILD_SEQ")
+    year = int(m_yr.group(2))
+    old_seq = int(m_sq.group(2))
+    new_seq = old_seq + 1
+    new_str = f"{year}.{new_seq:05d}"
+
+    text = re.sub(r"(#define\s+BF64_BUILD_SEQ\s+)\d+", rf"\g<1>{new_seq}", text, count=1)
+    text = re.sub(r'(#define\s+BF64_BUILD_STR\s+)"[^"]+"', rf'\g<1>"{new_str}"', text, count=1)
+    text = re.sub(r'(#define\s+BF64_VER_FULL\s+)"[^"]+"', rf'\g<1>"BF64 Atlas (Build {new_str})"', text, count=1)
+
+    with open(args.header, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"Bumped build number: {year}.{old_seq:05d} -> {new_str}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="BF64 b3.0 Atlas packaging & verification helper")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -695,6 +717,10 @@ def main() -> None:
     p.add_argument("--os", default=None)
     p.add_argument("--app", action="append", default=[])
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("bump-build")
+    p.add_argument("header", nargs="?", default="bf64.h")
+    p.set_defaults(func=cmd_bump_build)
 
     args = ap.parse_args()
     args.func(args)

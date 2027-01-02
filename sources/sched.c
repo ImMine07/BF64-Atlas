@@ -215,10 +215,10 @@ int sched_spawn_vt_term(uint8_t vt) {
     if (tid >= 0) {
         sched_lock();
         s_vt_started[vt] = true;
-        if (caller_tid != TID_KERNEL) {
+        if (s_daemon_managed || caller_tid == TID_OS) {
             for (uint32_t i = 1; i < MAX_TASKS; i++) {
                 if (s_tasks[i].state != TASK_FREE && s_tasks[i].tid == (uint16_t)tid) {
-                    s_tasks[i].parent_tid = caller_tid;
+                    s_tasks[i].parent_tid = TID_OS;
                     break;
                 }
             }

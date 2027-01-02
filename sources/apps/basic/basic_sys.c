@@ -1,5 +1,5 @@
 #ifndef BF64_HOST_TEST
-#include "../bf64.h"
+#include "../../bf64.h"
 #else
 #include <stdint.h>
 #include <stddef.h>
@@ -29,10 +29,10 @@ const SysBinHeader g_sys_hdr __attribute__((section(".sys_hdr"), used)) = {
 };
 #endif
 
-#include "../basic/bas_internal.h"
-#include "../basic/bas_lex.c"
-#include "../basic/bas_comp.c"
-#include "../basic/bas_gfx.c"
-#include "../basic/bas_io.c"
-#include "../basic/bas_vm.c"
-#include "../basic/bas_ide.c"
+#include "../../basic/bas_internal.h"
+#include "../../basic/bas_lex.c"
+#include "../../basic/bas_comp.c"
+#include "../../basic/bas_gfx.c"
+#include "../../basic/bas_io.c"
+#include "../../basic/bas_vm.c"
+#include "../../basic/bas_ide.c"

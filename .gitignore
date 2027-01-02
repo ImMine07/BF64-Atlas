@@ -7,11 +7,24 @@
 mbr_data.c
 rm16_data.c
 
-# Built disk images, packages & test binaries
+# Built disk images, packages, help archives & test binaries
 *.img
 *.pkg
 *.out
+sources/images/
 sources/help/atlas.hlp
+
+# Python & tool caches
+__pycache__/
+*.py[cod]
+
+# Debug dumps, scratch outputs & editor/OS temp files
+*.ppm
+*.tmp
+*.swp
+*.swo
+*~
+.DS_Store
 
 # Internal development notes & artifacts
 MIGRATION_HANDOFF.md

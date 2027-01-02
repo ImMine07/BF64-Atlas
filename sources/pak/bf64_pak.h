@@ -32,6 +32,8 @@ void     pak_wr32(uint8_t *p, uint32_t v);
 
 /* --- timing.pak: PIT Ch2 calibrated millisecond delay --- */
 void k_delay_ms(uint32_t ms);
+uint32_t k_get_ticks(void);
+uint32_t k_tick_hz(void);
 
 /* --- bfutil.pak: Brainfuck operator & input helpers --- */
 bool pak_is_bf_op(char c);

@@ -30,15 +30,16 @@ static void bas_show_progress(const char *label, uint32_t cur, uint32_t tot) {
 }
 
 typedef struct {
-    char   **lines;
-    uint32_t line_cnt;
-    uint32_t line_cap;
-    int      cur_r;
-    int      cur_c;
-    int      top_r;
-    int      left_c;
-    bool     dirty;
-    char     path[96];
+    char    **lines;
+    uint32_t *line_caps;
+    uint32_t  line_cnt;
+    uint32_t  line_cap;
+    int       cur_r;
+    int       cur_c;
+    int       top_r;
+    int       left_c;
+    bool      dirty;
+    char      path[96];
 } BasEditor;
 
 static bool bed_ensure_cap(BasEditor *ed, uint32_t need) {
@@ -47,31 +48,55 @@ static bool bed_ensure_cap(BasEditor *ed, uint32_t need) {
     while (ncap < need) ncap *= 2U;
     char **nl = (char **)s_heap->realloc(ed->lines, ncap * (uint32_t)sizeof(char *), s_owner_tid);
     if (!nl) return false;
-    ed->lines = nl; ed->line_cap = ncap;
+    ed->lines = nl;
+    uint32_t *nc = (uint32_t *)s_heap->realloc(ed->line_caps, ncap * (uint32_t)sizeof(uint32_t), s_owner_tid);
+    if (!nc) return false;
+    ed->line_caps = nc;
+    ed->line_cap = ncap;
     return true;
 }
 
-static char *bed_alloc_line(const char *s, size_t len) {
-    if (len > BAS_EDIT_MAX_LINE) len = BAS_EDIT_MAX_LINE;
-    char *p = (char *)s_heap->alloc(BAS_EDIT_MAX_LINE + 1U, s_owner_tid);
+static char *bed_alloc_line(const char *s, size_t len, uint32_t *out_cap) {
+    uint32_t cap = (uint32_t)(len + 1U);
+    if (cap < 64U) cap = 64U;
+    char *p = (char *)s_heap->alloc(cap, s_owner_tid);
     if (!p) return NULL;
-    if (len > 0U && s) s_ms->memcpy(p, s, len);
+    if (len > 0U && s) {
+        for (size_t i = 0; i < len; i++) {
+            p[i] = (s[i] == '\0') ? ' ' : s[i];
+        }
+    }
     p[len] = 0;
+    if (out_cap) *out_cap = cap;
     return p;
+}
+
+static bool bed_ensure_line_cap(BasEditor *ed, uint32_t row, uint32_t need) {
+    if (row >= ed->line_cnt) return false;
+    if (need <= ed->line_caps[row]) return true;
+    uint32_t ncap = ed->line_caps[row] ? ed->line_caps[row] * 2U : 64U;
+    while (ncap < need) ncap *= 2U;
+    char *np = (char *)s_heap->realloc(ed->lines[row], ncap, s_owner_tid);
+    if (!np) return false;
+    ed->lines[row] = np;
+    ed->line_caps[row] = ncap;
+    return true;
 }
 
 static void bed_clear(BasEditor *ed) {
     for (uint32_t i = 0; i < ed->line_cnt; i++) if (ed->lines[i]) s_heap->free(ed->lines[i]);
     ed->line_cnt = 0; ed->cur_r = 0; ed->cur_c = 0; ed->top_r = 0; ed->left_c = 0; ed->dirty = false;
     if (bed_ensure_cap(ed, 1U)) {
-        ed->lines[0] = bed_alloc_line("", 0);
-        if (ed->lines[0]) ed->line_cnt = 1U;
+        uint32_t cap = 0U;
+        ed->lines[0] = bed_alloc_line("", 0, &cap);
+        if (ed->lines[0]) { ed->line_caps[0] = cap; ed->line_cnt = 1U; }
     }
 }
 
 static void bed_free(BasEditor *ed) {
     for (uint32_t i = 0; i < ed->line_cnt; i++) if (ed->lines[i]) s_heap->free(ed->lines[i]);
     if (ed->lines) { s_heap->free(ed->lines); ed->lines = NULL; }
+    if (ed->line_caps) { s_heap->free(ed->line_caps); ed->line_caps = NULL; }
     ed->line_cnt = 0; ed->line_cap = 0;
 }
 
@@ -83,21 +108,40 @@ static bool bed_load_file(BasEditor *ed, const char *path) {
     if (!buf) return false;
 
     bas_show_progress("BASIC: Parsing lines...", 2U, 3U);
-    for (uint32_t i = 0; i < ed->line_cnt; i++) if (ed->lines[i]) s_heap->free(ed->lines[i]);
-    ed->line_cnt = 0;
+    BasEditor tmp;
+    s_ms->memset(&tmp, 0, sizeof(tmp));
 
     uint32_t pos = 0;
+    bool oom = false;
     while (pos < got) {
         uint32_t st = pos;
-        while (pos < got && buf[pos] != '\n') pos++;
+        while (pos < got && buf[pos] != '\n' && buf[pos] != '\r') pos++;
         uint32_t en = pos;
-        if (en > st && buf[en - 1] == '\r') en--;
-        if (pos < got && buf[pos] == '\n') pos++;
-        if (!bed_ensure_cap(ed, ed->line_cnt + 1U)) break;
-        ed->lines[ed->line_cnt] = bed_alloc_line((const char *)(buf + st), en - st);
-        if (ed->lines[ed->line_cnt]) ed->line_cnt++;
+        if (pos < got) {
+            if (buf[pos] == '\r' && pos + 1U < got && buf[pos + 1U] == '\n') pos += 2U;
+            else pos++;
+        }
+        if (!bed_ensure_cap(&tmp, tmp.line_cnt + 1U)) { oom = true; break; }
+        uint32_t lcap = 0U;
+        char *ln = bed_alloc_line((const char *)(buf + st), en - st, &lcap);
+        if (!ln) { oom = true; break; }
+        tmp.lines[tmp.line_cnt] = ln;
+        tmp.line_caps[tmp.line_cnt] = lcap;
+        tmp.line_cnt++;
     }
     s_heap->free(buf);
+    if (oom) {
+        bed_free(&tmp);
+        bas_show_progress(NULL, 0U, 0U);
+        return false;
+    }
+
+    bed_free(ed);
+    ed->lines     = tmp.lines;
+    ed->line_caps = tmp.line_caps;
+    ed->line_cnt  = tmp.line_cnt;
+    ed->line_cap  = tmp.line_cap;
+
     bas_show_progress("BASIC: Loaded!", 3U, 3U);
     if (ed->line_cnt == 0U) bed_clear(ed);
     int pi = 0; while (path[pi] && pi < 95) { ed->path[pi] = path[pi]; pi++; }
@@ -341,7 +385,7 @@ static void bed_run_ide(const char *initial_path) {
             }
             char p[96]; p[0] = 0;
             if (bed_prompt_path("Open BASIC File", p)) {
-                if (!bed_load_file(&ed, p)) { int mp = 0; s_ms->sb_append(msg, &mp, 78, "File not found"); }
+                if (!bed_load_file(&ed, p)) { int mp = 0; s_ms->sb_append(msg, &mp, 78, "Open failed (Not found / OOM)"); }
             }
         } else if (k == 0x13 /* Ctrl+S */) {
             if (!ed.path[0]) {
@@ -367,11 +411,16 @@ static void bed_run_ide(const char *initial_path) {
             }
         } else if (k == KEY_ENTER) {
             if (bed_ensure_cap(&ed, ed.line_cnt + 1U)) {
-                char *tail = bed_alloc_line(ed.lines[ed.cur_r] + ed.cur_c, (size_t)(llen - ed.cur_c));
+                uint32_t tcap = 0U;
+                char *tail = bed_alloc_line(ed.lines[ed.cur_r] + ed.cur_c, (size_t)(llen - ed.cur_c), &tcap);
                 if (tail) {
                     ed.lines[ed.cur_r][ed.cur_c] = 0;
-                    for (uint32_t j = ed.line_cnt; j > (uint32_t)ed.cur_r + 1U; j--) ed.lines[j] = ed.lines[j - 1U];
+                    for (uint32_t j = ed.line_cnt; j > (uint32_t)ed.cur_r + 1U; j--) {
+                        ed.lines[j] = ed.lines[j - 1U];
+                        ed.line_caps[j] = ed.line_caps[j - 1U];
+                    }
                     ed.lines[ed.cur_r + 1] = tail;
+                    ed.line_caps[ed.cur_r + 1] = tcap;
                     ed.line_cnt++; ed.cur_r++; ed.cur_c = 0; ed.dirty = true;
                 }
             }
@@ -381,12 +430,17 @@ static void bed_run_ide(const char *initial_path) {
                 for (int i = ed.cur_c - 1; i < llen; i++) ln[i] = ln[i + 1];
                 ed.cur_c--; ed.dirty = true;
             } else if (ed.cur_r > 0) {
-                char *prev = ed.lines[ed.cur_r - 1], *cur = ed.lines[ed.cur_r];
-                int plen = (int)s_ms->strlen(prev), clen = (int)s_ms->strlen(cur);
-                if (plen + clen <= BAS_EDIT_MAX_LINE) {
+                char *cur = ed.lines[ed.cur_r];
+                int plen = (int)s_ms->strlen(ed.lines[ed.cur_r - 1]);
+                int clen = (int)s_ms->strlen(cur);
+                if (bed_ensure_line_cap(&ed, (uint32_t)(ed.cur_r - 1), (uint32_t)(plen + clen + 1))) {
+                    char *prev = ed.lines[ed.cur_r - 1];
                     s_ms->memcpy(prev + plen, cur, (size_t)clen + 1U);
                     s_heap->free(cur);
-                    for (uint32_t j = (uint32_t)ed.cur_r; j + 1U < ed.line_cnt; j++) ed.lines[j] = ed.lines[j + 1U];
+                    for (uint32_t j = (uint32_t)ed.cur_r; j + 1U < ed.line_cnt; j++) {
+                        ed.lines[j] = ed.lines[j + 1U];
+                        ed.line_caps[j] = ed.line_caps[j + 1U];
+                    }
                     ed.line_cnt--; ed.cur_r--; ed.cur_c = plen; ed.dirty = true;
                 }
             }
@@ -396,10 +450,12 @@ static void bed_run_ide(const char *initial_path) {
                 for (int i = ed.cur_c; i < llen; i++) ln[i] = ln[i + 1];
                 ed.dirty = true;
             }
-        } else if (k >= 0x20 && k <= 0x7E && llen < BAS_EDIT_MAX_LINE) {
-            char *ln = ed.lines[ed.cur_r];
-            for (int i = llen + 1; i > ed.cur_c; i--) ln[i] = ln[i - 1];
-            ln[ed.cur_c++] = (char)k; ed.dirty = true;
+        } else if (k >= 0x20 && k <= 0x7E) {
+            if (bed_ensure_line_cap(&ed, (uint32_t)ed.cur_r, (uint32_t)(llen + 2))) {
+                char *ln = ed.lines[ed.cur_r];
+                for (int i = llen + 1; i > ed.cur_c; i--) ln[i] = ln[i - 1];
+                ln[ed.cur_c++] = (char)k; ed.dirty = true;
+            }
         }
     }
 
@@ -421,6 +477,8 @@ int sys_init(const OsHostApi *host, const char *args) {
     s_tui  = (const TuiPakApi *)host->pak_reg->get("tui.pak");
     s_vga  = (const VgaPakApi *)host->pak_reg->get("vga.pak");
     s_gfx  = (const Vga256PakApi *)host->pak_reg->get("vga256.pak");
+    s_v12  = (const Vga12PakApi *)host->pak_reg->get("vga12.pak");
+    s_audio= (const AudioPakApi *)host->pak_reg->get("audio.pak");
     s_kbd  = (const KbdPakApi *)host->pak_reg->get("kbd.pak");
     s_ms   = (const MemStrPakApi *)host->pak_reg->get("memstr.pak");
     s_heap = (const KHeapPakApi *)host->pak_reg->get("kheap.pak");

@@ -9,14 +9,14 @@
 <p>Booting from the Atlas Setup floppy (<code>bf64_pm32.img</code>) automatically inspects hard disk <code>C:</code> and offers the appropriate actions:</p>
 <table>
   <tr><th>Mode</th><th>When to Use</th><th>Effect on User Data</th></tr>
-  <tr><td><b>Fresh Install</b></td><td>Blank disk or clean reinstall (Quick / Full format)</td><td>Formats <code>C:</code> as Unified BFFS and installs all 16 HDD payloads</td></tr>
-  <tr><td><b>Upgrade</b></td><td>Older BF64 version detected on <code>C:</code></td><td>Updates kernel, OS, tools &amp; <code>ATLAS.HLP</code>; preserves user files &amp; <code>C:\APPS\*</code></td></tr>
+  <tr><td><b>Fresh Install</b></td><td>Blank disk or clean reinstall (Quick / Full format)</td><td>Formats <code>C:</code> as Unified BFFS, stages <code>SETUP2.SYS</code> &amp; <code>BF64ATLAS.PKG</code> (17 payloads incl. <code>SWREND.PAK</code>), and finishes in Stage 2 VGA GUI</td></tr>
+  <tr><td><b>Upgrade</b></td><td>Older BF64 version detected on <code>C:</code></td><td>2-reboot offline update of kernel, OS, tools, <code>SWREND.PAK</code> &amp; <code>ATLAS.HLP</code>; preserves user files &amp; <code>C:\APPS\*</code></td></tr>
   <tr><td><b>Migrate + Upgrade</b></td><td>Legacy 2-partition BF64FS detected</td><td>Converts to Unified BFFS and preserves existing user files</td></tr>
   <tr><td><b>Selective Repair</b></td><td>Same build already installed on <code>C:</code></td><td>Verifies &amp; repairs only missing or corrupted system files</td></tr>
   <tr><td><b>Uninstall</b></td><td>Remove BF64 Atlas from <code>C:</code></td><td>Clears MBR boot loader and system installation</td></tr>
 </table>
 <h2 id="repair">8.2 FNV-1a Checksum Selective Repair</h2>
-<p>During <b>Repair</b> or <b>Upgrade</b>, Setup computes a <b>32-bit FNV-1a hash</b> of every pristine payload on the Setup floppy (<code>KERNEL.SYS</code>, <code>OS.SYS</code>, <code>TERMINAL.SYS</code>, all <code>C:\TOOL\*.SYS</code>, <code>EDITSTAT.PAK</code>, <code>GUIDE.HTM</code>, and <code>C:\SYSTEM\HELP\ATLAS.HLP</code>) and compares it against the file on <code>C:</code>:</p>
+<p>During <b>Repair</b> or <b>Upgrade</b>, Setup computes a <b>32-bit FNV-1a hash</b> of every pristine payload inside <code>BF64ATLAS.PKG</code> (<code>KERNEL.SYS</code>, <code>OS.SYS</code>, <code>TERMINAL.SYS</code>, all <code>C:\TOOL\*.SYS</code>, <code>EDITSTAT.PAK</code>, <code>SWREND.PAK</code>, <code>GUIDE.HTM</code>, and <code>C:\SYSTEM\HELP\ATLAS.HLP</code>) and compares it against the file on <code>C:</code>:</p>
 <ul>
   <li>If a file matches byte-for-byte, it is <b>skipped (0 bytes written)</b>.</li>
   <li>If a file is missing or modified, Setup automatically restores it and shows exact counts of <i>Checked / Repaired / Skipped</i> files.</li>

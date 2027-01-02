@@ -27,6 +27,8 @@
   <li><b><code>error: volume is read-only (SW-RO)</code></b> &mdash; Run <code>VOL C: RW</code> (or <code>SYSTEM VOL C: RW</code>) to re-enable writes.</li>
   <li><b><code>error: file is in use</code></b> &mdash; Close the running app or terminate it via <a href="TASK">TASK.SYS</a> first.</li>
   <li><b>Help opens Offline Quick Reference</b> &mdash; <code>C:\SYSTEM\HELP\ATLAS.HLP</code> is missing or damaged. Boot the Setup floppy and run <b>Selective Repair</b> to restore it without affecting your files.</li>
+  <li><b>No Audio Output</b> &mdash; Check <code>SYSINFO</code> or run <code>bf64_snd.img</code>. In QEMU, pass <code>-device AC97</code> or <code>-device sb16</code> so <code>audio.pak</code> enables hardware DMA audio automatically.</li>
+  <li><b>Low FPS in 3D RTX Demo</b> &mdash; Click the bottom-right <code>RES:640x480</code> HUD button (or press <code>V</code>) to switch 3D output to <code>320&times;240</code> or <code>160&times;120</code>, or press <code>ESC</code> &rarr; <code>[R]</code> to select <code>4X</code> RTX quality.</li>
 </ul>
 <hr>
 <p><a href="CONVERT">&larr; Ch 18: BFFS Migration</a> | <a href="INDEX">Back to Home (INDEX) &rarr;</a></p>

@@ -663,14 +663,16 @@ void cmd_uninstall(const char *arg) {
         return;
     }
     if (has_file) {
-        bffs_remove_sys_legacy_in(&cdi, par, b, ex);
+        (void)bffs_remove_entry_in(&cdi, par, b, ex, false);
         /* If installed under \APPS\<NAME>, also remove the empty app folder */
         uint8_t adent[BFFS_DIR_ENT_SIZE];
         int aidx = bffs_find_entry_in(&cdi, 0, BFFS_DIR_APPS, "", false, NULL, adent);
         if (aidx >= 0 && (adent[1] & BFFS_ATTR_DIR)) {
             uint16_t apps_id = (uint16_t)(aidx + 1);
-            if (par != apps_id && par != 0) {
-                bffs_remove_sys_legacy_in(&cdi, apps_id, e->app_name, "");
+            uint8_t subent[BFFS_DIR_ENT_SIZE];
+            int sidx = bffs_find_entry_in(&cdi, apps_id, e->app_name, "", false, NULL, subent);
+            if (sidx >= 0 && (subent[1] & BFFS_ATTR_DIR) && par == (uint16_t)(sidx + 1)) {
+                (void)bffs_remove_entry_in(&cdi, apps_id, e->app_name, "", true);
             }
         }
     }

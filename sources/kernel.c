@@ -559,7 +559,7 @@ bool app_launch_bf64app(uint8_t dev_id) {
         uint32_t base_addr = (uint32_t)(uintptr_t)buf;
         for (uint32_t i = 0; i < hdr.reloc_count; i++) {
             uint32_t roff = pak_rd32(buf + hdr.reloc_off + i * 4U);
-            if (roff + 4U > img_sz) {
+            if (img_sz < 4U || roff > img_sz - 4U) {
                 kfree(buf);
                 vga_shell_puts("error: invalid BF64APP relocation entry\n");
                 return false;
@@ -688,7 +688,7 @@ bool app_launch_bf64app_buf(const uint8_t *file_buf, uint32_t file_bytes) {
         uint32_t base_addr = (uint32_t)(uintptr_t)buf;
         for (uint32_t i = 0; i < hdr.reloc_count; i++) {
             uint32_t roff = pak_rd32(buf + hdr.reloc_off + i * 4U);
-            if (roff + 4U > img_sz) {
+            if (img_sz < 4U || roff > img_sz - 4U) {
                 kfree(buf);
                 vga_shell_puts("error: invalid BF64APP relocation entry\n");
                 return false;
@@ -1666,6 +1666,7 @@ void kernel_main(BootInfo *bi) {
     kbd_flush();
     mouse_init();
     ata_init();
+    audio_init();
     fs_inuse_init();
     pak_registry_init();
 

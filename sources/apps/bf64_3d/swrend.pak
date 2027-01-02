@@ -1,0 +1,2095 @@
+#include "../../pak/pak_abi.h"
+#include "swrend_abi.h"
+
+/* =========================================================================
+ * swrend.pak - Modern Fixed-Point 2D/3D Software Renderer & Ray Tracer DLL
+ *   - 100% integer 16.16 fixed-point math (no x87 FPU, no libgcc __divdi3)
+ *   - Industry-standard Model-View-Projection (MVP) + Viewport pipeline
+ *   - 16-px subdivided perspective-correct texturing & Blinn-Phong specular
+ *   - Targets VGA Mode 12h (640x480 w/ 4x4 Bayer dither) & Mode 13h (320x200)
+ *   - 16-bit Z-buffer (test/write mask), near-plane clipping, backface culling
+ * ========================================================================= */
+
+#define SW_MAX_VERTS  2048U
+#define SW_Z_NEAR     FX_HALF          /* 0.5 units */
+#define SW_Z_FAR_U16  0xFFFFU
+#define SW_SCR_CLAMP  4096
+
+typedef struct {
+    fx16_t  vx, vy, vz;   /* View-space position */
+    fx16_t  shade;        /* 0 .. (31 << 16) */
+    fx16_t  u, v;         /* Texture coords in 16.16 texel units */
+    uint8_t ramp;
+    uint8_t pad[3];
+} SwClipVert;
+
+typedef struct {
+    int32_t sx, sy;       /* Screen-space pixel coords */
+    fx16_t  sz;           /* Depth in 16.16 (0..32766 << 16, always positive) */
+    fx16_t  shade;        /* 0 .. (31 << 16) */
+    fx16_t  u, v;         /* 16.16 texel coords (affine) */
+    fx16_t  inv_z;        /* 1.0 / vz (16.16) for perspective-correct texturing */
+    fx16_t  u_oz, v_oz;   /* u / vz, v / vz (16.16) */
+} SwScrVert;
+
+static const Vga256PakApi *s_gfx  = NULL;
+static const Vga12PakApi  *s_v12  = NULL;
+static const KHeapPakApi  *s_heap = NULL;
+static const MemStrPakApi *s_ms   = NULL;
+
+static uint16_t   *s_zbuf      = NULL;
+static uint8_t    *s_fb        = NULL; /* 640x480 linear render buffer when s_use_v12 */
+static SwClipVert *s_vcache    = NULL;
+static uint16_t    s_owner_tid = 4U;
+static int         s_w         = VGA256_W;
+static int         s_h         = VGA256_H;
+static int32_t     s_vp_x      = 0;
+static int32_t     s_vp_y      = 0;
+static int32_t     s_vp_w      = VGA256_W;
+static int32_t     s_vp_h      = VGA256_H;
+static int32_t     s_disp_vp_x = 0;
+static int32_t     s_disp_vp_y = 0;
+static int32_t     s_disp_vp_w = VGA256_W;
+static int32_t     s_disp_vp_h = VGA256_H;
+static uint8_t     s_res_scale = 1U;
+static bool        s_use_v12   = false;
+static uint8_t     s_v12_dither[16][256];
+
+static uint8_t     s_mode      = SWREND_MODE_GOURAUD;
+static uint8_t     s_flags     = SWREND_FLAGS_DEFAULT;
+static uint8_t     s_ambient   = 6U;
+static SwMaterial  s_mat       = { 6U, 24U, 10U, 16U };
+static SwVec3      s_light_dir  = { 0, 0, -FX_ONE };
+static SwVec3      s_light_view = { 0, 0, -FX_ONE };
+static fx16_t      s_focal      = FX_FROM_INT(220);
+
+static SwMat4      s_model;
+static SwMat4      s_view;
+static SwMat4      s_proj;
+static bool        s_use_proj  = false;
+static SwMat4      s_mv;
+static bool        s_mv_dirty  = true;
+
+static const SwTexture *s_tex  = NULL;
+static SwStats     s_stats;
+
+/* Hybrid Mesh RTX (BVH AABB clusters + view-space triangle cache, lazy-allocated) */
+#define SW_RTX_MAX_TRIS      2560U
+#define SW_RTX_CLUSTER_SZ    32U
+#define SW_RTX_MAX_CLUSTERS  80U
+
+typedef struct {
+    fx16_t  v0x, v0y, v0z;
+    fx16_t  e1x, e1y, e1z;
+    fx16_t  e2x, e2y, e2z;
+    uint8_t ramp;
+    uint8_t shade;
+    uint8_t pad[2];
+} SwRtxTri;
+
+typedef struct {
+    fx16_t   min_x, min_y, min_z;
+    fx16_t   max_x, max_y, max_z;
+    uint16_t start;
+    uint16_t count;
+} SwRtxCluster;
+
+#define SW_RTX_MAX_BVH       160U
+
+typedef struct {
+    fx16_t  min_x, min_y, min_z;
+    fx16_t  max_x, max_y, max_z;
+    int16_t left;   /* >=0: left child node; <0: leaf */
+    int16_t right;  /* >=0: right child node; if leaf: cluster index */
+} SwRtxBvhNode;
+
+static SwRtxTri     *s_rtx_tris     = NULL;
+static SwRtxCluster *s_rtx_clusters = NULL;
+static uint8_t      *s_rtx_refl     = NULL; /* Per-pixel reflective normal index (0=non-refl, 1..255=s_rtx_norms) */
+static SwVec3        s_rtx_norms[255];
+static uint8_t       s_rtx_ncount    = 0U;
+static uint8_t       s_cur_refl_code = 0U;
+static SwRtxBvhNode  s_rtx_bvh[SW_RTX_MAX_BVH];
+static uint32_t      s_rtx_bvh_cnt  = 0U;
+static int32_t       s_rtx_last_sh_tri = -1;
+static uint32_t      s_rtx_tcount   = 0U;
+static uint32_t      s_rtx_ccount   = 0U;
+static fx16_t        s_rtx_min_x    = 0x7FFFFFFF;
+static fx16_t        s_rtx_min_y    = 0x7FFFFFFF;
+static fx16_t        s_rtx_min_z    = 0x7FFFFFFF;
+static fx16_t        s_rtx_max_x    = -0x7FFFFFFF;
+static fx16_t        s_rtx_max_y    = -0x7FFFFFFF;
+static fx16_t        s_rtx_max_z    = -0x7FFFFFFF;
+static uint8_t       s_rtx_step     = 2U;
+static bool          s_rtx_resolved = false;
+static SwRtxReflParams s_rtx_refl_cfg = { 11U, 2U, 2U, 0U, FX_FROM_INT(18) };
+
+/* 65-entry exact quarter-wave sine table for 0..90 deg (step = 90/64 deg) */
+static const int32_t k_sin_q64[65] = {
+        0,  1608,  3216,  4821,  6424,  8022,  9616, 11204,
+    12785, 14359, 15924, 17479, 19024, 20557, 22078, 23586,
+    25080, 26558, 28020, 29466, 30893, 32303, 33692, 35062,
+    36410, 37736, 39040, 40320, 41576, 42806, 44011, 45190,
+    46341, 47464, 48559, 49624, 50660, 51665, 52639, 53581,
+    54491, 55368, 56212, 57022, 57798, 58538, 59244, 59914,
+    60547, 61145, 61705, 62228, 62714, 63162, 63572, 63944,
+    64277, 64571, 64827, 65043, 65220, 65358, 65457, 65516,
+    65536
+};
+
+/* --- Fixed-Point Math (Zero libgcc 64-bit div dependency) --- */
+
+static fx16_t sw_fx_mul(fx16_t a, fx16_t b) {
+    return (fx16_t)(((int64_t)a * (int64_t)b) >> FX_SHIFT);
+}
+
+static uint32_t sw_udiv64_32(uint64_t num, uint32_t den) {
+    if (den == 0U) return 0xFFFFFFFFU;
+    if ((num >> 32) >= (uint64_t)den) return 0xFFFFFFFFU;
+    uint32_t q = 0U;
+    uint64_t rem = num >> 32;
+    uint32_t lo = (uint32_t)num;
+    for (int i = 0; i < 32; i++) {
+        rem = (rem << 1) | (uint64_t)(lo >> 31);
+        lo <<= 1;
+        q <<= 1;
+        if (rem >= (uint64_t)den) {
+            rem -= (uint64_t)den;
+            q |= 1U;
+        }
+    }
+    return q;
+}
+
+static fx16_t sw_fx_div(fx16_t a, fx16_t b) {
+    if (b == 0) return (a >= 0) ? 0x7FFFFFFF : (fx16_t)0x80000001;
+    bool neg = ((a < 0) != (b < 0));
+    uint32_t ua = (a < 0) ? (uint32_t)(-(int64_t)a) : (uint32_t)a;
+    uint32_t ub = (b < 0) ? (uint32_t)(-(int64_t)b) : (uint32_t)b;
+    uint64_t num = ((uint64_t)ua) << FX_SHIFT;
+    uint32_t q = sw_udiv64_32(num, ub);
+    if (q > 0x7FFFFFFFU) q = 0x7FFFFFFFU;
+    return neg ? -(fx16_t)q : (fx16_t)q;
+}
+
+static fx16_t sw_fx_sin(int32_t angle1024) {
+    uint32_t a = (uint32_t)angle1024 & 1023U;
+    uint32_t quad = a >> 8;
+    uint32_t pos = a & 255U;
+    if (quad & 1U) pos = 256U - pos;
+    uint32_t idx = pos >> 2;
+    uint32_t frac = pos & 3U;
+    int32_t v0 = k_sin_q64[idx];
+    int32_t v = (idx < 64U && frac > 0U)
+        ? (v0 + (((k_sin_q64[idx + 1U] - v0) * (int32_t)frac) >> 2))
+        : v0;
+    return (quad >= 2U) ? -v : v;
+}
+
+static fx16_t sw_fx_cos(int32_t angle1024) {
+    return sw_fx_sin(angle1024 + 256);
+}
+
+static uint32_t sw_isqrt(uint32_t v) {
+    uint32_t res = 0U;
+    uint32_t bit = 1U << 30;
+    while (bit > v) bit >>= 2;
+    while (bit != 0U) {
+        if (v >= res + bit) {
+            v -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
+}
+
+static fx16_t sw_fx_sqrt(fx16_t x) {
+    if (x <= 0) return 0;
+    /* sqrt(x * 2^16) = sqrt(x) * 2^8 */
+    return (fx16_t)(sw_isqrt((uint32_t)x) << 8);
+}
+
+static void sw_vec3_norm(fx16_t *x, fx16_t *y, fx16_t *z) {
+    int64_t l2 = ((int64_t)(*x) * (*x) + (int64_t)(*y) * (*y) + (int64_t)(*z) * (*z)) >> FX_SHIFT;
+    if (l2 <= 0) return;
+    if (l2 > 0x7FFFFFFFLL) l2 = 0x7FFFFFFFLL;
+    uint32_t len = sw_isqrt((uint32_t)l2) << 8;
+    if (len > 0U) {
+        *x = sw_fx_div(*x, (fx16_t)len);
+        *y = sw_fx_div(*y, (fx16_t)len);
+        *z = sw_fx_div(*z, (fx16_t)len);
+    }
+}
+
+/* --- 4x4 Matrix Helpers --- */
+
+static void sw_mat4_identity(SwMat4 *out) {
+    if (!out) return;
+    for (int i = 0; i < 16; i++) out->m[i] = 0;
+    out->m[0] = FX_ONE;
+    out->m[5] = FX_ONE;
+    out->m[10] = FX_ONE;
+    out->m[15] = FX_ONE;
+}
+
+static void sw_mat4_mul(SwMat4 *out, const SwMat4 *a, const SwMat4 *b) {
+    if (!out || !a || !b) return;
+    SwMat4 tmp;
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            int64_t sum = 0;
+            for (int k = 0; k < 4; k++) {
+                sum += (int64_t)a->m[r * 4 + k] * (int64_t)b->m[k * 4 + c];
+            }
+            tmp.m[r * 4 + c] = (fx16_t)(sum >> FX_SHIFT);
+        }
+    }
+    for (int i = 0; i < 16; i++) out->m[i] = tmp.m[i];
+}
+
+static void sw_mat4_translate(SwMat4 *out, fx16_t tx, fx16_t ty, fx16_t tz) {
+    if (!out) return;
+    sw_mat4_identity(out);
+    out->m[3]  = tx;
+    out->m[7]  = ty;
+    out->m[11] = tz;
+}
+
+static void sw_mat4_scale(SwMat4 *out, fx16_t sx, fx16_t sy, fx16_t sz) {
+    if (!out) return;
+    sw_mat4_identity(out);
+    out->m[0]  = sx;
+    out->m[5]  = sy;
+    out->m[10] = sz;
+}
+
+static void sw_mat4_rot_xyz(SwMat4 *out, int32_t rx, int32_t ry, int32_t rz) {
+    if (!out) return;
+    SwMat4 mx, my, mz, t;
+    fx16_t sx = sw_fx_sin(rx), cx = sw_fx_cos(rx);
+    fx16_t sy = sw_fx_sin(ry), cy = sw_fx_cos(ry);
+    fx16_t sz = sw_fx_sin(rz), cz = sw_fx_cos(rz);
+
+    sw_mat4_identity(&mx);
+    mx.m[5] = cx;  mx.m[6] = -sx;
+    mx.m[9] = sx;  mx.m[10] = cx;
+
+    sw_mat4_identity(&my);
+    my.m[0] = cy;  my.m[2] = sy;
+    my.m[8] = -sy; my.m[10] = cy;
+
+    sw_mat4_identity(&mz);
+    mz.m[0] = cz;  mz.m[1] = -sz;
+    mz.m[4] = sz;  mz.m[5] = cz;
+
+    sw_mat4_mul(&t, &my, &mx);
+    sw_mat4_mul(out, &mz, &t);
+}
+
+static void sw_mat4_perspective(SwMat4 *out, int32_t fov_deg, fx16_t aspect,
+                                fx16_t znear, fx16_t zfar) {
+    if (!out) return;
+    if (fov_deg < 15)  fov_deg = 15;
+    if (fov_deg > 150) fov_deg = 150;
+    if (aspect < 16384) aspect = FX_ONE;
+    if (znear < 256) znear = SW_Z_NEAR;
+    if (zfar <= znear + 256) zfar = znear + FX_FROM_INT(100);
+
+    /* 360 deg = 1024 angle units -> fov/2 = fov_deg * 1024 / 720 */
+    int32_t half_ang = (fov_deg * 1024) / 720;
+    fx16_t s = sw_fx_sin(half_ang);
+    fx16_t c = sw_fx_cos(half_ang);
+    fx16_t f = sw_fx_div(c, (s > 16) ? s : 16); /* cot(fov / 2) */
+    fx16_t dz = zfar - znear;
+
+    for (int i = 0; i < 16; i++) out->m[i] = 0;
+    out->m[0]  = sw_fx_div(f, aspect);
+    out->m[5]  = f;
+    out->m[10] = sw_fx_div(zfar, dz);
+    out->m[11] = -sw_fx_div(sw_fx_mul(zfar, znear), dz);
+    out->m[14] = FX_ONE;
+    out->m[15] = 0;
+}
+
+static void sw_mat4_lookat(SwMat4 *out, const SwVec3 *eye,
+                           const SwVec3 *target, const SwVec3 *up) {
+    if (!out || !eye || !target || !up) return;
+    /* Left-handed view basis (+X right, +Y up, +Z forward into scene) */
+    fx16_t fx = target->x - eye->x;
+    fx16_t fy = target->y - eye->y;
+    fx16_t fz = target->z - eye->z;
+    sw_vec3_norm(&fx, &fy, &fz);
+    if (fx == 0 && fy == 0 && fz == 0) fz = FX_ONE;
+
+    /* R = normalize(cross(up, F)) */
+    fx16_t rx = sw_fx_mul(up->y, fz) - sw_fx_mul(up->z, fy);
+    fx16_t ry = sw_fx_mul(up->z, fx) - sw_fx_mul(up->x, fz);
+    fx16_t rz = sw_fx_mul(up->x, fy) - sw_fx_mul(up->y, fx);
+    sw_vec3_norm(&rx, &ry, &rz);
+    if (rx == 0 && ry == 0 && rz == 0) { rx = FX_ONE; ry = 0; rz = 0; }
+
+    /* U = cross(F, R) */
+    fx16_t ux = sw_fx_mul(fy, rz) - sw_fx_mul(fz, ry);
+    fx16_t uy = sw_fx_mul(fz, rx) - sw_fx_mul(fx, rz);
+    fx16_t uz = sw_fx_mul(fx, ry) - sw_fx_mul(fy, rx);
+
+    out->m[0]  = rx; out->m[1]  = ry; out->m[2]  = rz;
+    out->m[3]  = -(sw_fx_mul(rx, eye->x) + sw_fx_mul(ry, eye->y) + sw_fx_mul(rz, eye->z));
+    out->m[4]  = ux; out->m[5]  = uy; out->m[6]  = uz;
+    out->m[7]  = -(sw_fx_mul(ux, eye->x) + sw_fx_mul(uy, eye->y) + sw_fx_mul(uz, eye->z));
+    out->m[8]  = fx; out->m[9]  = fy; out->m[10] = fz;
+    out->m[11] = -(sw_fx_mul(fx, eye->x) + sw_fx_mul(fy, eye->y) + sw_fx_mul(fz, eye->z));
+    out->m[12] = 0;  out->m[13] = 0;  out->m[14] = 0;  out->m[15] = FX_ONE;
+}
+
+/* --- Palette: 8 Ramps x 32 Shades (with glossy highlight on shades 24..31) --- */
+
+static void sw_build_v12_dither(void) {
+    static const uint8_t k_bayer4[16] = {
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+    };
+    static const uint8_t k_ramp_v12[8][4] = {
+        { 0U, 8U,  7U, 15U }, /* 0: Gray */
+        { 0U, 4U, 12U, 15U }, /* 1: Red */
+        { 0U, 2U, 10U, 15U }, /* 2: Green */
+        { 0U, 1U,  9U, 15U }, /* 3: Blue */
+        { 0U, 6U, 14U, 15U }, /* 4: Yellow / Gold */
+        { 0U, 3U, 11U, 15U }, /* 5: Cyan */
+        { 0U, 5U, 13U, 15U }, /* 6: Magenta */
+        { 0U, 4U,  6U, 14U }  /* 7: Copper Orange */
+    };
+    for (uint32_t m = 0U; m < 16U; m++) {
+        uint32_t thresh = k_bayer4[m];
+        for (uint32_t c = 0U; c < 256U; c++) {
+            uint32_t r = c >> 5;
+            uint32_t sh = c & 31U;
+            if (sh == 0U) {
+                s_v12_dither[m][c] = 0U;
+            } else if (sh >= 31U) {
+                s_v12_dither[m][c] = k_ramp_v12[r][3];
+            } else {
+                uint32_t s48 = (sh * 48U) / 31U;
+                uint32_t seg = s48 >> 4;
+                uint32_t frac = s48 & 15U;
+                if (seg > 2U) { seg = 2U; frac = 16U; }
+                uint32_t idx = (frac > thresh) ? (seg + 1U) : seg;
+                s_v12_dither[m][c] = k_ramp_v12[r][idx];
+            }
+        }
+    }
+}
+
+static uint8_t *sw_get_fb(void) {
+    if (s_use_v12) return s_fb;
+    return (s_gfx && s_gfx->backbuf) ? s_gfx->backbuf() : NULL;
+}
+
+static void sw_init_palette(void) {
+    if (s_use_v12) {
+        sw_build_v12_dither();
+        if (s_v12 && s_v12->set_pal) {
+            static const uint8_t k_pal16[16][3] = {
+                {   0,   0,   0 }, {   0,   0, 170 }, {   0, 170,   0 }, {   0, 170, 170 },
+                { 170,   0,   0 }, { 170,   0, 170 }, { 184, 108,  20 }, { 176, 176, 184 },
+                {  84,  84,  92 }, {  72, 136, 252 }, {  72, 240, 108 }, {  72, 240, 248 },
+                { 248,  80,  80 }, { 236,  88, 236 }, { 252, 224,  76 }, { 255, 255, 255 }
+            };
+            for (uint8_t i = 0U; i < 16U; i++) {
+                s_v12->set_pal(i, k_pal16[i][0], k_pal16[i][1], k_pal16[i][2]);
+            }
+        }
+        return;
+    }
+    if (!s_gfx || !s_gfx->set_pal) return;
+    static const uint8_t k_base[8][3] = {
+        { 228, 232, 240 }, /* 0: Steel Gray / White */
+        { 240,  48,  52 }, /* 1: Crimson Red */
+        {  48, 224,  92 }, /* 2: Emerald Green */
+        {  56, 132, 248 }, /* 3: Cobalt Blue */
+        { 248, 212,  52 }, /* 4: Gold Yellow */
+        {  44, 224, 240 }, /* 5: Cyan / Teal */
+        { 224,  68, 224 }, /* 6: Magenta */
+        { 248, 136,  44 }  /* 7: Copper Orange */
+    };
+    for (uint32_t r = 0; r < 8U; r++) {
+        for (uint32_t s = 0; s < 32U; s++) {
+            uint32_t cr, cg, cb;
+            if (s <= 23U) {
+                cr = ((uint32_t)k_base[r][0] * s) / 23U;
+                cg = ((uint32_t)k_base[r][1] * s) / 23U;
+                cb = ((uint32_t)k_base[r][2] * s) / 23U;
+            } else {
+                uint32_t hi = s - 23U; /* 1..8 specular blend toward white */
+                cr = (uint32_t)k_base[r][0] + (((255U - (uint32_t)k_base[r][0]) * hi) / 8U);
+                cg = (uint32_t)k_base[r][1] + (((255U - (uint32_t)k_base[r][1]) * hi) / 8U);
+                cb = (uint32_t)k_base[r][2] + (((255U - (uint32_t)k_base[r][2]) * hi) / 8U);
+            }
+            s_gfx->set_pal((uint8_t)((r << 5) | s), (uint8_t)cr, (uint8_t)cg, (uint8_t)cb);
+        }
+    }
+    s_gfx->set_pal(0U, 0U, 0U, 0U);
+    s_gfx->set_pal(31U, 255U, 255U, 255U);
+}
+
+/* --- Lifecycle & State --- */
+
+static void sw_shutdown(void);
+
+static bool sw_init(uint16_t owner_tid) {
+    if (!s_heap || !s_ms) return false;
+    sw_shutdown();
+
+    s_use_v12 = (s_v12 && s_v12->is_active && s_v12->is_active());
+    if (!s_use_v12 && !s_gfx) return false;
+
+    s_res_scale = 1U;
+    s_w = s_use_v12 ? VGA12_W : VGA256_W;
+    s_h = s_use_v12 ? VGA12_H : VGA256_H;
+    s_disp_vp_x = 0;
+    s_disp_vp_y = 0;
+    s_disp_vp_w = s_w;
+    s_disp_vp_h = s_h;
+    s_vp_x = 0;
+    s_vp_y = 0;
+    s_vp_w = s_w;
+    s_vp_h = s_h;
+    uint32_t npix = (uint32_t)s_w * (uint32_t)s_h;
+    s_owner_tid = owner_tid ? owner_tid : 4U;
+
+    s_zbuf = (uint16_t *)s_heap->alloc(npix * (uint32_t)sizeof(uint16_t), s_owner_tid);
+    if (!s_zbuf) return false;
+
+    if (s_use_v12) {
+        s_fb = (uint8_t *)s_heap->alloc(npix, s_owner_tid);
+        if (!s_fb) { sw_shutdown(); return false; }
+        sw_build_v12_dither();
+    }
+
+    s_vcache = (SwClipVert *)s_heap->alloc(SW_MAX_VERTS * (uint32_t)sizeof(SwClipVert), s_owner_tid);
+    if (!s_vcache) { sw_shutdown(); return false; }
+
+    sw_mat4_identity(&s_model);
+    sw_mat4_identity(&s_view);
+    sw_mat4_identity(&s_proj);
+    s_use_proj = false;
+    s_mv_dirty = true;
+    s_mode     = SWREND_MODE_GOURAUD;
+    s_flags    = SWREND_FLAGS_DEFAULT;
+    s_ambient  = 6U;
+    s_mat.ambient   = 6U;
+    s_mat.diffuse   = 24U;
+    s_mat.specular  = 10U;
+    s_mat.shininess = 16U;
+    s_focal    = s_use_v12 ? FX_FROM_INT(480) : FX_FROM_INT(220);
+    s_tex      = NULL;
+    s_light_dir.x = 26000;
+    s_light_dir.y = 38000;
+    s_light_dir.z = -46000;
+    sw_vec3_norm(&s_light_dir.x, &s_light_dir.y, &s_light_dir.z);
+    s_light_view = s_light_dir;
+    s_rtx_refl_cfg.strength   = 11U;
+    s_rtx_refl_cfg.falloff    = 2U;
+    s_rtx_refl_cfg.fresnel    = 2U;
+    s_rtx_refl_cfg.min_weight = 0U;
+    s_rtx_refl_cfg.max_dist   = FX_FROM_INT(18);
+    s_rtx_ncount     = 0U;
+    s_cur_refl_code  = 0U;
+    s_rtx_last_sh_tri = -1;
+    s_ms->memset(&s_stats, 0, sizeof(s_stats));
+    return true;
+}
+
+static void sw_rtx_resolve(void);
+
+static void sw_apply_scale(void) {
+    int disp_w = s_use_v12 ? VGA12_W : VGA256_W;
+    int disp_h = s_use_v12 ? VGA12_H : VGA256_H;
+    int sc = (int)s_res_scale;
+    s_w = disp_w / sc;
+    s_h = disp_h / sc;
+    s_vp_x = s_disp_vp_x / sc;
+    s_vp_y = s_disp_vp_y / sc;
+    s_vp_w = s_disp_vp_w / sc;
+    s_vp_h = s_disp_vp_h / sc;
+    if (s_vp_x < 0) s_vp_x = 0;
+    if (s_vp_y < 0) s_vp_y = 0;
+    if (s_vp_x >= s_w) s_vp_x = s_w - 1;
+    if (s_vp_y >= s_h) s_vp_y = s_h - 1;
+    if (s_vp_w < 1) s_vp_w = 1;
+    if (s_vp_h < 1) s_vp_h = 1;
+    if (s_vp_x + s_vp_w > s_w) s_vp_w = s_w - s_vp_x;
+    if (s_vp_y + s_vp_h > s_h) s_vp_h = s_h - s_vp_y;
+}
+
+static void sw_shutdown(void) {
+    if (s_heap) {
+        if (s_zbuf)         { s_heap->free(s_zbuf);         s_zbuf = NULL; }
+        if (s_fb)           { s_heap->free(s_fb);           s_fb = NULL; }
+        if (s_vcache)       { s_heap->free(s_vcache);       s_vcache = NULL; }
+        if (s_rtx_tris)     { s_heap->free(s_rtx_tris);     s_rtx_tris = NULL; }
+        if (s_rtx_clusters) { s_heap->free(s_rtx_clusters); s_rtx_clusters = NULL; }
+        if (s_rtx_refl)     { s_heap->free(s_rtx_refl);     s_rtx_refl = NULL; }
+    }
+    s_rtx_tcount      = 0U;
+    s_rtx_ccount      = 0U;
+    s_rtx_ncount      = 0U;
+    s_cur_refl_code   = 0U;
+    s_rtx_last_sh_tri = -1;
+    s_rtx_resolved    = false;
+    s_res_scale       = 1U;
+    s_use_v12  = false;
+    s_use_proj = false;
+    s_w = VGA256_W;
+    s_h = VGA256_H;
+    s_disp_vp_x = 0;
+    s_disp_vp_y = 0;
+    s_disp_vp_w = s_w;
+    s_disp_vp_h = s_h;
+    s_vp_x = 0;
+    s_vp_y = 0;
+    s_vp_w = s_w;
+    s_vp_h = s_h;
+}
+
+static bool        s_flushed   = false;
+
+static void sw_clear_depth(void) {
+    if (!s_ms || !s_zbuf) return;
+    uint32_t npix = (uint32_t)s_w * (uint32_t)s_h;
+    s_ms->memset(s_zbuf, 0xFF, (size_t)npix * sizeof(uint16_t));
+}
+
+static void sw_begin_frame(uint8_t clear_col) {
+    if (!s_ms) return;
+    s_flushed = false;
+    s_rtx_tcount      = 0U;
+    s_rtx_ccount      = 0U;
+    s_rtx_ncount      = 0U;
+    s_cur_refl_code   = 0U;
+    s_rtx_last_sh_tri = -1;
+    s_rtx_resolved    = false;
+    s_rtx_min_x = 0x7FFFFFFF; s_rtx_min_y = 0x7FFFFFFF; s_rtx_min_z = 0x7FFFFFFF;
+    s_rtx_max_x = -0x7FFFFFFF; s_rtx_max_y = -0x7FFFFFFF; s_rtx_max_z = -0x7FFFFFFF;
+    s_ms->memset(&s_stats, 0, sizeof(s_stats));
+    uint32_t npix = (uint32_t)s_w * (uint32_t)s_h;
+    uint8_t *fb = sw_get_fb();
+    if (fb) s_ms->memset(fb, (int)clear_col, npix);
+    else if (!s_use_v12 && s_gfx && s_gfx->clear) s_gfx->clear(clear_col);
+    if (s_rtx_refl) s_ms->memset(s_rtx_refl, 0, npix);
+    sw_clear_depth();
+}
+
+static void sw_flush(void) {
+    if ((s_flags & SWREND_FLAG_RTX) && !s_rtx_resolved && s_rtx_tcount > 0U) {
+        sw_rtx_resolve();
+    }
+    if (!s_use_v12 || !s_fb || !s_v12) return;
+    if (!s_flushed) {
+        bool do_dither = ((s_flags & SWREND_FLAG_DITHER) != 0U);
+        if (s_res_scale > 1U) {
+            /* Backwards in-place upscale (s_w x s_h -> 640x480) + full-res Bayer dither */
+            int shift = (s_res_scale >= 4U) ? 2 : 1;
+            for (int y = VGA12_H - 1; y >= 0; y--) {
+                const uint8_t *src = s_fb + (uint32_t)(y >> shift) * (uint32_t)s_w;
+                uint8_t *dst = s_fb + (uint32_t)y * (uint32_t)VGA12_W;
+                if (do_dither) {
+                    const uint8_t *d0 = s_v12_dither[((y & 3) << 2) | 0];
+                    const uint8_t *d1 = s_v12_dither[((y & 3) << 2) | 1];
+                    const uint8_t *d2 = s_v12_dither[((y & 3) << 2) | 2];
+                    const uint8_t *d3 = s_v12_dither[((y & 3) << 2) | 3];
+                    for (int x = VGA12_W - 4; x >= 0; x -= 4) {
+                        uint8_t c3 = src[(x + 3) >> shift];
+                        uint8_t c2 = src[(x + 2) >> shift];
+                        uint8_t c1 = src[(x + 1) >> shift];
+                        uint8_t c0 = src[(x + 0) >> shift];
+                        dst[x + 3] = d3[c3];
+                        dst[x + 2] = d2[c2];
+                        dst[x + 1] = d1[c1];
+                        dst[x + 0] = d0[c0];
+                    }
+                } else {
+                    const uint8_t *dq = s_v12_dither[1];
+                    for (int x = VGA12_W - 1; x >= 0; x--) {
+                        dst[x] = dq[src[x >> shift]];
+                    }
+                }
+            }
+        } else if (do_dither) {
+            /* In-place 4x4 Bayer dither from 256-color (ramp<<5|shade) to 4-bit VGA12 */
+            for (int y = 0; y < VGA12_H; y++) {
+                uint8_t *row = s_fb + (uint32_t)y * (uint32_t)VGA12_W;
+                const uint8_t *d0 = s_v12_dither[((y & 3) << 2) | 0];
+                const uint8_t *d1 = s_v12_dither[((y & 3) << 2) | 1];
+                const uint8_t *d2 = s_v12_dither[((y & 3) << 2) | 2];
+                const uint8_t *d3 = s_v12_dither[((y & 3) << 2) | 3];
+                for (int x = 0; x < VGA12_W; x += 4) {
+                    row[x + 0] = d0[row[x + 0]];
+                    row[x + 1] = d1[row[x + 1]];
+                    row[x + 2] = d2[row[x + 2]];
+                    row[x + 3] = d3[row[x + 3]];
+                }
+            }
+        } else {
+            /* Nearest-level quantization (Bayer threshold = 8) without dither pattern */
+            const uint8_t *dq = s_v12_dither[1];
+            uint32_t npix = (uint32_t)VGA12_W * (uint32_t)VGA12_H;
+            for (uint32_t i = 0U; i < npix; i++) s_fb[i] = dq[s_fb[i]];
+        }
+        s_flushed = true;
+    }
+    if (s_v12->blit_linear) {
+        s_v12->blit_linear(s_fb);
+    } else if (s_v12->putpx) {
+        for (int y = 0; y < VGA12_H; y++) {
+            const uint8_t *row = s_fb + (uint32_t)y * (uint32_t)VGA12_W;
+            for (int x = 0; x < VGA12_W; x++) s_v12->putpx(x, y, row[x]);
+        }
+    }
+}
+
+static void sw_end_frame(void) {
+    if ((s_flags & SWREND_FLAG_RTX) && !s_rtx_resolved && s_rtx_tcount > 0U) {
+        sw_rtx_resolve();
+    }
+    if (s_use_v12) {
+        sw_flush();
+        if (s_v12 && s_v12->flip) s_v12->flip();
+    } else {
+        if (s_res_scale > 1U && !s_flushed) {
+            uint8_t *fb = sw_get_fb();
+            if (fb) {
+                int shift = (s_res_scale >= 4U) ? 2 : 1;
+                for (int y = VGA256_H - 1; y >= 0; y--) {
+                    const uint8_t *src = fb + (uint32_t)(y >> shift) * (uint32_t)s_w;
+                    uint8_t *dst = fb + (uint32_t)y * (uint32_t)VGA256_W;
+                    for (int x = VGA256_W - 1; x >= 0; x--) {
+                        dst[x] = src[x >> shift];
+                    }
+                }
+                s_flushed = true;
+            }
+        }
+        if (s_gfx && s_gfx->flip) s_gfx->flip();
+    }
+}
+
+static void sw_set_rtx_params(uint8_t step, fx16_t floor_y) {
+    (void)floor_y; /* Reserved: renderer operates purely on scene geometry */
+    s_rtx_step = (step <= 1U) ? 1U : ((step >= 4U) ? 4U : 2U);
+}
+
+static void sw_set_rtx_refl(const SwRtxReflParams *params) {
+    if (!params) {
+        s_rtx_refl_cfg.strength   = 11U;
+        s_rtx_refl_cfg.falloff    = 2U;
+        s_rtx_refl_cfg.fresnel    = 2U;
+        s_rtx_refl_cfg.min_weight = 0U;
+        s_rtx_refl_cfg.max_dist   = FX_FROM_INT(18);
+        return;
+    }
+    s_rtx_refl_cfg.strength   = (params->strength   > 16U) ? 16U : params->strength;
+    s_rtx_refl_cfg.falloff    = (params->falloff    > 16U) ? 16U : params->falloff;
+    s_rtx_refl_cfg.fresnel    = (params->fresnel    > 8U)  ? 8U  : params->fresnel;
+    s_rtx_refl_cfg.min_weight = (params->min_weight > 16U) ? 16U : params->min_weight;
+    s_rtx_refl_cfg.max_dist   = (params->max_dist   < 0)   ? 0   :
+                                ((params->max_dist > FX_FROM_INT(64)) ? FX_FROM_INT(64) : params->max_dist);
+}
+
+static void sw_set_render_scale(uint8_t scale) {
+    s_res_scale = (scale >= 4U) ? 4U : ((scale >= 2U) ? 2U : 1U);
+    sw_apply_scale();
+}
+
+static void sw_get_stats(SwStats *out) {
+    if (out) *out = s_stats;
+}
+
+static void sw_get_info(SwTargetInfo *out) {
+    if (!out) return;
+    out->width    = s_w;
+    out->height   = s_h;
+    out->vp_x     = s_vp_x;
+    out->vp_y     = s_vp_y;
+    out->vp_w     = s_vp_w;
+    out->vp_h     = s_vp_h;
+    out->bpp      = s_use_v12 ? 4U : 8U;
+    out->is_vga12 = s_use_v12 ? 1U : 0U;
+    out->pad[0]   = s_res_scale;
+    out->pad[1]   = 0U;
+}
+
+static void sw_set_viewport(int32_t x, int32_t y, int32_t w, int32_t h) {
+    int disp_w = s_use_v12 ? VGA12_W : VGA256_W;
+    int disp_h = s_use_v12 ? VGA12_H : VGA256_H;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= disp_w) x = disp_w - 1;
+    if (y >= disp_h) y = disp_h - 1;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (x + w > disp_w) w = disp_w - x;
+    if (y + h > disp_h) h = disp_h - y;
+    s_disp_vp_x = x;
+    s_disp_vp_y = y;
+    s_disp_vp_w = w;
+    s_disp_vp_h = h;
+    sw_apply_scale();
+}
+
+static void sw_set_proj(const SwMat4 *proj) {
+    if (proj) {
+        s_proj = *proj;
+        s_use_proj = true;
+    } else {
+        s_use_proj = false;
+    }
+}
+
+static void sw_set_material(const SwMaterial *mat) {
+    if (!mat) return;
+    s_mat.ambient   = (mat->ambient   > 31U) ? 31U : mat->ambient;
+    s_mat.diffuse   = (mat->diffuse   > 31U) ? 31U : mat->diffuse;
+    s_mat.specular  = (mat->specular  > 16U) ? 16U : mat->specular;
+    s_mat.shininess = (mat->shininess > 32U) ? 32U : mat->shininess;
+    s_ambient       = s_mat.ambient;
+}
+
+static void sw_set_mode(uint8_t mode) {
+    if (mode <= SWREND_MODE_TEX) s_mode = mode;
+}
+
+static void sw_set_flags(uint8_t flags) {
+    s_flags = flags;
+}
+
+static void sw_update_light_view(void) {
+    const fx16_t *v = s_view.m;
+    fx16_t lx = sw_fx_mul(v[0], s_light_dir.x) + sw_fx_mul(v[1], s_light_dir.y) + sw_fx_mul(v[2],  s_light_dir.z);
+    fx16_t ly = sw_fx_mul(v[4], s_light_dir.x) + sw_fx_mul(v[5], s_light_dir.y) + sw_fx_mul(v[6],  s_light_dir.z);
+    fx16_t lz = sw_fx_mul(v[8], s_light_dir.x) + sw_fx_mul(v[9], s_light_dir.y) + sw_fx_mul(v[10], s_light_dir.z);
+    sw_vec3_norm(&lx, &ly, &lz);
+    s_light_view.x = lx;
+    s_light_view.y = ly;
+    s_light_view.z = lz;
+}
+
+static uint8_t sw_encode_normal(fx16_t nx, fx16_t ny, fx16_t nz) {
+    /* Fast O(1) dedup against previous entry (planar meshes like floors share 1 exact slot) */
+    if (s_rtx_ncount > 0U) {
+        const SwVec3 *prev = &s_rtx_norms[s_rtx_ncount - 1U];
+        fx16_t dx = prev->x - nx, dy = prev->y - ny, dz = prev->z - nz;
+        if (dx > -1024 && dx < 1024 && dy > -1024 && dy < 1024 && dz > -1024 && dz < 1024) {
+            return s_rtx_ncount;
+        }
+    }
+    if (s_rtx_ncount < 255U) {
+        s_rtx_norms[s_rtx_ncount].x = nx;
+        s_rtx_norms[s_rtx_ncount].y = ny;
+        s_rtx_norms[s_rtx_ncount].z = nz;
+        s_rtx_ncount++;
+        return s_rtx_ncount;
+    }
+    return 255U;
+}
+
+static void sw_set_light(fx16_t lx, fx16_t ly, fx16_t lz, uint8_t ambient_0_31) {
+    sw_vec3_norm(&lx, &ly, &lz);
+    s_light_dir.x = lx;
+    s_light_dir.y = ly;
+    s_light_dir.z = lz;
+    s_ambient = (ambient_0_31 > 31U) ? 31U : ambient_0_31;
+    s_mat.ambient = s_ambient;
+    sw_update_light_view();
+}
+
+static void sw_set_texture(const SwTexture *tex) {
+    s_tex = tex;
+}
+
+static void sw_set_model(const SwMat4 *model) {
+    if (model) { s_model = *model; s_mv_dirty = true; }
+}
+
+static void sw_set_view(const SwMat4 *view) {
+    if (view) {
+        s_view = *view;
+        s_mv_dirty = true;
+        sw_update_light_view();
+    }
+}
+
+static void sw_set_fov(fx16_t focal_px) {
+    if (focal_px >= FX_FROM_INT(40) && focal_px <= FX_FROM_INT(1000)) {
+        s_focal = focal_px;
+        s_use_proj = false;
+    }
+}
+
+/* --- Internal Rasterization --- */
+
+static uint8_t sw_calc_shade(fx16_t vx, fx16_t vy, fx16_t vz,
+                             fx16_t nx, fx16_t ny, fx16_t nz) {
+    fx16_t dot = sw_fx_mul(nx, s_light_view.x)
+               + sw_fx_mul(ny, s_light_view.y)
+               + sw_fx_mul(nz, s_light_view.z);
+    int32_t sh = (int32_t)s_mat.ambient;
+    if (dot > 0) {
+        sh += (int32_t)(((int64_t)dot * (int64_t)s_mat.diffuse) >> FX_SHIFT);
+        if ((s_flags & SWREND_FLAG_SPECULAR) && s_mat.specular > 0U) {
+            /* Blinn-Phong: V = normalize(-P_view), H = normalize(L + V) */
+            fx16_t vdx = -vx, vdy = -vy, vdz = -vz;
+            sw_vec3_norm(&vdx, &vdy, &vdz);
+            fx16_t hx = s_light_view.x + vdx;
+            fx16_t hy = s_light_view.y + vdy;
+            fx16_t hz = s_light_view.z + vdz;
+            sw_vec3_norm(&hx, &hy, &hz);
+            fx16_t ndoth = sw_fx_mul(nx, hx) + sw_fx_mul(ny, hy) + sw_fx_mul(nz, hz);
+            if (ndoth > 0) {
+                fx16_t sp = ndoth;
+                uint8_t shin = s_mat.shininess;
+                if (shin >= 2U)  sp = sw_fx_mul(sp, sp);
+                if (shin >= 4U)  sp = sw_fx_mul(sp, sp);
+                if (shin >= 8U)  sp = sw_fx_mul(sp, sp);
+                if (shin >= 16U) sp = sw_fx_mul(sp, sp);
+                if (shin >= 32U) sp = sw_fx_mul(sp, sp);
+                sh += (int32_t)(((int64_t)sp * (int64_t)s_mat.specular) >> FX_SHIFT);
+            }
+        }
+    }
+    if (s_flags & SWREND_FLAG_FOG) {
+        int32_t fog = (vz > FX_FROM_INT(4)) ? FX_TO_INT((vz - FX_FROM_INT(4)) * 2) : 0;
+        sh -= fog;
+    }
+    if (sh < 1) sh = 1;
+    if (sh > 31) sh = 31;
+    return (uint8_t)sh;
+}
+
+static void sw_draw_line_2d(uint8_t *fb, int x0, int y0, int x1, int y1, uint8_t col) {
+    int dx = (x1 > x0) ? (x1 - x0) : (x0 - x1);
+    int sx = (x0 < x1) ? 1 : -1;
+    int dy = -((y1 > y0) ? (y1 - y0) : (y0 - y1));
+    int sy = (y0 < y1) ? 1 : -1;
+    int err = dx + dy;
+    int vp_x1 = s_vp_x + s_vp_w;
+    int vp_y1 = s_vp_y + s_vp_h;
+    for (;;) {
+        if (x0 >= s_vp_x && x0 < vp_x1 && y0 >= s_vp_y && y0 < vp_y1) {
+            fb[y0 * s_w + x0] = col;
+            s_stats.pixels_drawn++;
+        }
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = err * 2;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+static void sw_project_vert(const SwClipVert *cv, SwScrVert *sv) {
+    int32_t sx, sy;
+    int32_t half_w = s_vp_w >> 1;
+    int32_t half_h = s_vp_h >> 1;
+    if (s_use_proj) {
+        const fx16_t *p = s_proj.m;
+        fx16_t cx = sw_fx_mul(p[0], cv->vx) + sw_fx_mul(p[1], cv->vy) + sw_fx_mul(p[2],  cv->vz) + p[3];
+        fx16_t cy = sw_fx_mul(p[4], cv->vx) + sw_fx_mul(p[5], cv->vy) + sw_fx_mul(p[6],  cv->vz) + p[7];
+        fx16_t cw = sw_fx_mul(p[12], cv->vx) + sw_fx_mul(p[13], cv->vy) + sw_fx_mul(p[14], cv->vz) + p[15];
+        if (cw < 256) cw = 256;
+        fx16_t ndc_x = sw_fx_div(cx, cw);
+        fx16_t ndc_y = sw_fx_div(cy, cw);
+        sx = s_vp_x + half_w + FX_TO_INT(sw_fx_mul(ndc_x, FX_FROM_INT(half_w)));
+        sy = s_vp_y + half_h - FX_TO_INT(sw_fx_mul(ndc_y, FX_FROM_INT(half_h)));
+    } else {
+        fx16_t f_leg = (s_res_scale > 1U) ? (s_focal / (int32_t)s_res_scale) : s_focal;
+        fx16_t f_oz  = sw_fx_div(f_leg, cv->vz);
+        sx = s_vp_x + half_w + FX_TO_INT(sw_fx_mul(cv->vx, f_oz));
+        sy = s_vp_y + half_h - FX_TO_INT(sw_fx_mul(cv->vy, f_oz));
+    }
+    if (sx < -SW_SCR_CLAMP) sx = -SW_SCR_CLAMP;
+    if (sx >  SW_SCR_CLAMP) sx =  SW_SCR_CLAMP;
+    if (sy < -SW_SCR_CLAMP) sy = -SW_SCR_CLAMP;
+    if (sy >  SW_SCR_CLAMP) sy =  SW_SCR_CLAMP;
+    sv->sx = sx;
+    sv->sy = sy;
+    /* Keep zu in [0..32766] so (zu << 16) is always non-negative in signed fx16_t */
+    int32_t zu = cv->vz >> 9; /* 0..255.99 units -> 0..32766 */
+    if (zu < 0) zu = 0;
+    if (zu > 32766) zu = 32766;
+    sv->sz    = FX_FROM_INT(zu);
+    sv->shade = cv->shade;
+    sv->u     = cv->u;
+    sv->v     = cv->v;
+    fx16_t inv_z = sw_fx_div(FX_ONE, cv->vz);
+    sv->inv_z = inv_z;
+    sv->u_oz  = sw_fx_mul(cv->u, inv_z);
+    sv->v_oz  = sw_fx_mul(cv->v, inv_z);
+}
+
+static void sw_draw_span(uint8_t *fb, int y,
+                         fx16_t xl, fx16_t xr,
+                         fx16_t zl, fx16_t zr,
+                         fx16_t sl, fx16_t sr,
+                         fx16_t ul, fx16_t ur,
+                         fx16_t vl, fx16_t vr,
+                         fx16_t izl, fx16_t izr,
+                         uint8_t ramp_base, uint8_t flat_col) {
+    if (xl > xr) {
+        fx16_t t;
+        t = xl;  xl  = xr;  xr  = t;
+        t = zl;  zl  = zr;  zr  = t;
+        t = sl;  sl  = sr;  sr  = t;
+        t = ul;  ul  = ur;  ur  = t;
+        t = vl;  vl  = vr;  vr  = t;
+        t = izl; izl = izr; izr = t;
+    }
+    int x0 = FX_TO_INT(xl + FX_HALF);
+    int x1 = FX_TO_INT(xr + FX_HALF);
+    int vp_x0 = s_vp_x;
+    int vp_x1 = s_vp_x + s_vp_w;
+    if (x1 < vp_x0 || x0 >= vp_x1) return;
+
+    if ((s_flags & SWREND_FLAG_RTX) && izl > 64 && izr > 64) {
+        int32_t zu_l = sw_fx_div(FX_ONE, izl) >> 9;
+        int32_t zu_r = sw_fx_div(FX_ONE, izr) >> 9;
+        if (zu_l < 0) zu_l = 0;
+        if (zu_l > 32766) zu_l = 32766;
+        if (zu_r < 0) zu_r = 0;
+        if (zu_r > 32766) zu_r = 32766;
+        zl = FX_FROM_INT(zu_l);
+        zr = FX_FROM_INT(zu_r);
+    }
+
+    int span_w = x1 - x0;
+    fx16_t dz = 0, ds = 0, du = 0, dv = 0, diz = 0;
+    if (span_w > 0) {
+        dz  = (zr  - zl)  / span_w;
+        ds  = (sr  - sl)  / span_w;
+        du  = (ur  - ul)  / span_w;
+        dv  = (vr  - vl)  / span_w;
+        diz = (izr - izl) / span_w;
+    }
+
+    if (x0 < vp_x0) {
+        int clip = vp_x0 - x0;
+        zl  += dz  * clip;
+        sl  += ds  * clip;
+        ul  += du  * clip;
+        vl  += dv  * clip;
+        izl += diz * clip;
+        x0 = vp_x0;
+    }
+    if (x1 >= vp_x1) x1 = vp_x1 - 1;
+
+    uint32_t row_off = (uint32_t)y * (uint32_t)s_w;
+    uint8_t *f_row = fb + row_off;
+    uint16_t *z_row = s_zbuf ? (s_zbuf + row_off) : NULL;
+    uint8_t *r_row = ((s_flags & SWREND_FLAG_RTX) && s_rtx_refl) ? (s_rtx_refl + row_off) : NULL;
+    uint8_t refl_v = s_cur_refl_code;
+    bool ztest  = ((s_flags & SWREND_FLAG_ZTEST)  != 0U) && (z_row != NULL);
+    bool zwrite = ((s_flags & SWREND_FLAG_ZWRITE) != 0U) && (z_row != NULL);
+
+    if (s_mode == SWREND_MODE_TEX && s_tex && s_tex->pixels && s_tex->w > 0U && s_tex->h > 0U) {
+        uint32_t wm = (uint32_t)s_tex->w - 1U;
+        uint32_t hm = (uint32_t)s_tex->h - 1U;
+        uint32_t tw = (uint32_t)s_tex->w;
+        const uint8_t *tpix = s_tex->pixels;
+        if (s_flags & SWREND_FLAG_PERSP) {
+            /* 16-pixel subdivided perspective-correct texture mapping
+             * (ul/vl carry u/z and v/z; izl carries 1/z) */
+            fx16_t cur_iz = izl, cur_uoz = ul, cur_voz = vl;
+            fx16_t d0 = (cur_iz > 1) ? cur_iz : 1;
+            fx16_t u_s = sw_fx_div(cur_uoz, d0);
+            fx16_t v_s = sw_fx_div(cur_voz, d0);
+            int x = x0;
+            while (x <= x1) {
+                int rem = x1 - x + 1;
+                int seg = (rem > 16) ? 16 : rem;
+                fx16_t u_cur = u_s, v_cur = v_s;
+                fx16_t du_seg = 0, dv_seg = 0;
+                if (seg == 16) {
+                    cur_iz  += diz << 4;
+                    cur_uoz += du  << 4;
+                    cur_voz += dv  << 4;
+                    fx16_t dn = (cur_iz > 1) ? cur_iz : 1;
+                    u_s = sw_fx_div(cur_uoz, dn);
+                    v_s = sw_fx_div(cur_voz, dn);
+                    du_seg = (u_s - u_cur) >> 4;
+                    dv_seg = (v_s - v_cur) >> 4;
+                } else if (seg > 1) {
+                    fx16_t end_iz  = cur_iz  + diz * (seg - 1);
+                    fx16_t end_uoz = cur_uoz + du  * (seg - 1);
+                    fx16_t end_voz = cur_voz + dv  * (seg - 1);
+                    fx16_t dn = (end_iz > 1) ? end_iz : 1;
+                    fx16_t u_e = sw_fx_div(end_uoz, dn);
+                    fx16_t v_e = sw_fx_div(end_voz, dn);
+                    du_seg = (u_e - u_cur) / (seg - 1);
+                    dv_seg = (v_e - v_cur) / (seg - 1);
+                }
+                for (int k = 0; k < seg; k++, x++) {
+                    uint16_t zv = (uint16_t)((uint32_t)zl >> 16);
+                    if (!ztest || zv < z_row[x]) {
+                        if (zwrite) z_row[x] = zv;
+                        if (r_row) r_row[x] = refl_v;
+                        uint32_t tu = ((uint32_t)FX_TO_INT(u_cur)) & wm;
+                        uint32_t tv = ((uint32_t)FX_TO_INT(v_cur)) & hm;
+                        uint8_t tx = tpix[tv * tw + tu];
+                        int32_t lt = FX_TO_INT(sl);
+                        if (lt < 1) lt = 1;
+                        if (lt > 31) lt = 31;
+                        uint32_t luma = ((uint32_t)(tx & 0x1FU) * (uint32_t)lt) >> 4;
+                        if (luma > 31U) luma = 31U;
+                        f_row[x] = (uint8_t)((tx & 0xE0U) | (uint8_t)luma);
+                        s_stats.pixels_drawn++;
+                    }
+                    zl += dz; sl += ds; u_cur += du_seg; v_cur += dv_seg;
+                }
+            }
+        } else {
+            /* Fast affine fallback when SWREND_FLAG_PERSP is disabled */
+            for (int x = x0; x <= x1; x++) {
+                uint16_t zv = (uint16_t)((uint32_t)zl >> 16);
+                if (!ztest || zv < z_row[x]) {
+                    if (zwrite) z_row[x] = zv;
+                    if (r_row) r_row[x] = refl_v;
+                    uint32_t tu = ((uint32_t)FX_TO_INT(ul)) & wm;
+                    uint32_t tv = ((uint32_t)FX_TO_INT(vl)) & hm;
+                    uint8_t tx = tpix[tv * tw + tu];
+                    int32_t lt = FX_TO_INT(sl);
+                    if (lt < 1) lt = 1;
+                    if (lt > 31) lt = 31;
+                    uint32_t luma = ((uint32_t)(tx & 0x1FU) * (uint32_t)lt) >> 4;
+                    if (luma > 31U) luma = 31U;
+                    f_row[x] = (uint8_t)((tx & 0xE0U) | (uint8_t)luma);
+                    s_stats.pixels_drawn++;
+                }
+                zl += dz; sl += ds; ul += du; vl += dv;
+            }
+        }
+    } else if (s_mode == SWREND_MODE_GOURAUD) {
+        for (int x = x0; x <= x1; x++) {
+            uint16_t zv = (uint16_t)((uint32_t)zl >> 16);
+            if (!ztest || zv < z_row[x]) {
+                if (zwrite) z_row[x] = zv;
+                if (r_row) r_row[x] = refl_v;
+                int32_t sh = FX_TO_INT(sl);
+                if (sh < 1) sh = 1;
+                if (sh > 31) sh = 31;
+                f_row[x] = (uint8_t)(ramp_base | (uint8_t)sh);
+                s_stats.pixels_drawn++;
+            }
+            zl += dz; sl += ds;
+        }
+    } else {
+        for (int x = x0; x <= x1; x++) {
+            uint16_t zv = (uint16_t)((uint32_t)zl >> 16);
+            if (!ztest || zv < z_row[x]) {
+                if (zwrite) z_row[x] = zv;
+                if (r_row) r_row[x] = refl_v;
+                f_row[x] = flat_col;
+                s_stats.pixels_drawn++;
+            }
+            zl += dz;
+        }
+    }
+}
+
+static void sw_raster_tri(uint8_t *fb, const SwScrVert *v0, const SwScrVert *v1, const SwScrVert *v2,
+                          uint8_t ramp, uint8_t flat_shade) {
+    int32_t cross = (v1->sx - v0->sx) * (v2->sy - v0->sy)
+                  - (v1->sy - v0->sy) * (v2->sx - v0->sx);
+    if ((s_flags & SWREND_FLAG_CULL) && cross >= 0) {
+        s_stats.tris_culled++;
+        return;
+    }
+
+    uint8_t ramp_base = (uint8_t)((ramp & 7U) << 5);
+    uint8_t flat_col  = (uint8_t)(ramp_base | (flat_shade & 31U));
+
+    if (s_mode == SWREND_MODE_WIRE) {
+        uint8_t wcol = (uint8_t)(ramp_base | 28U);
+        sw_draw_line_2d(fb, v0->sx, v0->sy, v1->sx, v1->sy, wcol);
+        sw_draw_line_2d(fb, v1->sx, v1->sy, v2->sx, v2->sy, wcol);
+        sw_draw_line_2d(fb, v2->sx, v2->sy, v0->sx, v0->sy, wcol);
+        s_stats.tris_drawn++;
+        return;
+    }
+
+    const SwScrVert *a = v0, *b = v1, *c = v2, *tmp;
+    if (a->sy > b->sy) { tmp = a; a = b; b = tmp; }
+    if (b->sy > c->sy) { tmp = b; b = c; c = tmp; }
+    if (a->sy > b->sy) { tmp = a; a = b; b = tmp; }
+
+    int vp_y0 = s_vp_y;
+    int vp_y1 = s_vp_y + s_vp_h;
+    int total_h = c->sy - a->sy;
+    if (total_h <= 0 || c->sy < vp_y0 || a->sy >= vp_y1) return;
+
+    s_stats.tris_drawn++;
+
+    bool persp = (s_mode == SWREND_MODE_TEX) && ((s_flags & SWREND_FLAG_PERSP) != 0U);
+    fx16_t au = persp ? a->u_oz : a->u;
+    fx16_t av = persp ? a->v_oz : a->v;
+    fx16_t cu = persp ? c->u_oz : c->u;
+    fx16_t cv = persp ? c->v_oz : c->v;
+
+    fx16_t dxa  = FX_FROM_INT(c->sx - a->sx) / total_h;
+    fx16_t dza  = (c->sz    - a->sz)    / total_h;
+    fx16_t dsa  = (c->shade - a->shade) / total_h;
+    fx16_t dua  = (cu       - au)       / total_h;
+    fx16_t dva  = (cv       - av)       / total_h;
+    fx16_t diza = (c->inv_z - a->inv_z) / total_h;
+
+    for (int half = 0; half < 2; half++) {
+        const SwScrVert *s0 = (half == 0) ? a : b;
+        const SwScrVert *s1 = (half == 0) ? b : c;
+        int seg_h = s1->sy - s0->sy;
+        if (seg_h <= 0) continue;
+
+        fx16_t s0u = persp ? s0->u_oz : s0->u;
+        fx16_t s0v = persp ? s0->v_oz : s0->v;
+        fx16_t s1u = persp ? s1->u_oz : s1->u;
+        fx16_t s1v = persp ? s1->v_oz : s1->v;
+
+        fx16_t dxb  = FX_FROM_INT(s1->sx - s0->sx) / seg_h;
+        fx16_t dzb  = (s1->sz    - s0->sz)    / seg_h;
+        fx16_t dsb  = (s1->shade - s0->shade) / seg_h;
+        fx16_t dub  = (s1u       - s0u)       / seg_h;
+        fx16_t dvb  = (s1v       - s0v)       / seg_h;
+        fx16_t dizb = (s1->inv_z - s0->inv_z) / seg_h;
+
+        int y_start = s0->sy;
+        int y_end   = s1->sy;
+        if (y_end < vp_y0 || y_start >= vp_y1) continue;
+        if (y_start < vp_y0) y_start = vp_y0;
+        if (y_end > vp_y1)   y_end   = vp_y1;
+
+        int off_a = y_start - a->sy;
+        int off_b = y_start - s0->sy;
+
+        fx16_t xa  = FX_FROM_INT(a->sx)  + dxa  * off_a;
+        fx16_t za  = a->sz               + dza  * off_a;
+        fx16_t sa  = a->shade            + dsa  * off_a;
+        fx16_t ua  = au                  + dua  * off_a;
+        fx16_t va  = av                  + dva  * off_a;
+        fx16_t iza = a->inv_z            + diza * off_a;
+
+        fx16_t xb  = FX_FROM_INT(s0->sx) + dxb  * off_b;
+        fx16_t zb  = s0->sz              + dzb  * off_b;
+        fx16_t sb  = s0->shade           + dsb  * off_b;
+        fx16_t ub  = s0u                 + dub  * off_b;
+        fx16_t vb  = s0v                 + dvb  * off_b;
+        fx16_t izb = s0->inv_z           + dizb * off_b;
+
+        for (int y = y_start; y < y_end; y++) {
+            sw_draw_span(fb, y, xa, xb, za, zb, sa, sb, ua, ub, va, vb, iza, izb,
+                         ramp_base, flat_col);
+            xa += dxa; za += dza; sa += dsa; ua += dua; va += dva; iza += diza;
+            xb += dxb; zb += dzb; sb += dsb; ub += dub; vb += dvb; izb += dizb;
+        }
+    }
+}
+
+static void sw_clip_and_raster(uint8_t *fb,
+                               const SwClipVert *c0, const SwClipVert *c1, const SwClipVert *c2,
+                               uint8_t ramp, uint8_t flat_shade) {
+    SwClipVert in_v[3]  = { *c0, *c1, *c2 };
+    SwClipVert out_v[4];
+    int out_cnt = 0;
+
+    for (int i = 0; i < 3; i++) {
+        const SwClipVert *cur  = &in_v[i];
+        const SwClipVert *prev = &in_v[(i + 2) % 3];
+        bool cur_in  = (cur->vz  >= SW_Z_NEAR);
+        bool prev_in = (prev->vz >= SW_Z_NEAR);
+
+        if (cur_in != prev_in) {
+            fx16_t t = sw_fx_div(SW_Z_NEAR - prev->vz, cur->vz - prev->vz);
+            SwClipVert iv;
+            iv.vx    = prev->vx    + sw_fx_mul(cur->vx    - prev->vx,    t);
+            iv.vy    = prev->vy    + sw_fx_mul(cur->vy    - prev->vy,    t);
+            iv.vz    = SW_Z_NEAR;
+            iv.shade = prev->shade + sw_fx_mul(cur->shade - prev->shade, t);
+            iv.u     = prev->u     + sw_fx_mul(cur->u     - prev->u,     t);
+            iv.v     = prev->v     + sw_fx_mul(cur->v     - prev->v,     t);
+            iv.ramp  = cur->ramp;
+            out_v[out_cnt++] = iv;
+        }
+        if (cur_in) {
+            out_v[out_cnt++] = *cur;
+        }
+    }
+
+    if (out_cnt < 3) {
+        s_stats.tris_culled++;
+        return;
+    }
+
+    SwScrVert sv[4];
+    for (int i = 0; i < out_cnt; i++) sw_project_vert(&out_v[i], &sv[i]);
+    sw_raster_tri(fb, &sv[0], &sv[1], &sv[2], ramp, flat_shade);
+    if (out_cnt == 4) {
+        sw_raster_tri(fb, &sv[0], &sv[2], &sv[3], ramp, flat_shade);
+    }
+}
+
+/* --- Public 3D Mesh, 3D Line & 2D Sprite Calls --- */
+
+static void sw_draw_line3d(const SwVec3 *a, const SwVec3 *b, uint8_t col) {
+    if (!a || !b) return;
+    uint8_t *fb = sw_get_fb();
+    if (!fb) return;
+
+    if (s_mv_dirty) {
+        sw_mat4_mul(&s_mv, &s_view, &s_model);
+        s_mv_dirty = false;
+    }
+    const fx16_t *m = s_mv.m;
+    SwClipVert ca, cb;
+    ca.vx = sw_fx_mul(m[0], a->x) + sw_fx_mul(m[1], a->y) + sw_fx_mul(m[2],  a->z) + m[3];
+    ca.vy = sw_fx_mul(m[4], a->x) + sw_fx_mul(m[5], a->y) + sw_fx_mul(m[6],  a->z) + m[7];
+    ca.vz = sw_fx_mul(m[8], a->x) + sw_fx_mul(m[9], a->y) + sw_fx_mul(m[10], a->z) + m[11];
+    ca.shade = 0; ca.u = 0; ca.v = 0; ca.ramp = 0;
+
+    cb.vx = sw_fx_mul(m[0], b->x) + sw_fx_mul(m[1], b->y) + sw_fx_mul(m[2],  b->z) + m[3];
+    cb.vy = sw_fx_mul(m[4], b->x) + sw_fx_mul(m[5], b->y) + sw_fx_mul(m[6],  b->z) + m[7];
+    cb.vz = sw_fx_mul(m[8], b->x) + sw_fx_mul(m[9], b->y) + sw_fx_mul(m[10], b->z) + m[11];
+    cb.shade = 0; cb.u = 0; cb.v = 0; cb.ramp = 0;
+
+    if (ca.vz < SW_Z_NEAR && cb.vz < SW_Z_NEAR) return;
+    if (ca.vz < SW_Z_NEAR) {
+        fx16_t t = sw_fx_div(SW_Z_NEAR - ca.vz, cb.vz - ca.vz);
+        ca.vx += sw_fx_mul(cb.vx - ca.vx, t);
+        ca.vy += sw_fx_mul(cb.vy - ca.vy, t);
+        ca.vz = SW_Z_NEAR;
+    } else if (cb.vz < SW_Z_NEAR) {
+        fx16_t t = sw_fx_div(SW_Z_NEAR - cb.vz, ca.vz - cb.vz);
+        cb.vx += sw_fx_mul(ca.vx - cb.vx, t);
+        cb.vy += sw_fx_mul(ca.vy - cb.vy, t);
+        cb.vz = SW_Z_NEAR;
+    }
+
+    SwScrVert sa, sb;
+    sw_project_vert(&ca, &sa);
+    sw_project_vert(&cb, &sb);
+    sw_draw_line_2d(fb, sa.sx, sa.sy, sb.sx, sb.sy, col);
+}
+
+static bool sw_rtx_ensure_alloc(void) {
+    if (s_rtx_tris && s_rtx_clusters && s_rtx_refl) return true;
+    if (!s_heap) return false;
+    if (!s_rtx_tris) {
+        s_rtx_tris = (SwRtxTri *)s_heap->alloc(
+            SW_RTX_MAX_TRIS * (uint32_t)sizeof(SwRtxTri), s_owner_tid);
+    }
+    if (!s_rtx_clusters) {
+        s_rtx_clusters = (SwRtxCluster *)s_heap->alloc(
+            SW_RTX_MAX_CLUSTERS * (uint32_t)sizeof(SwRtxCluster), s_owner_tid);
+    }
+    if (!s_rtx_refl) {
+        uint32_t npix = (uint32_t)(s_use_v12 ? (VGA12_W * VGA12_H) : (VGA256_W * VGA256_H));
+        s_rtx_refl = (uint8_t *)s_heap->alloc(npix, s_owner_tid);
+        if (s_rtx_refl && s_ms) s_ms->memset(s_rtx_refl, 0, npix);
+    }
+    return (s_rtx_tris != NULL && s_rtx_clusters != NULL && s_rtx_refl != NULL);
+}
+
+static void sw_rtx_add_tri(const SwClipVert *c0, const SwClipVert *c1, const SwClipVert *c2,
+                           uint8_t ramp, uint8_t shade, bool force_new_cluster) {
+    if (s_rtx_tcount >= SW_RTX_MAX_TRIS) return;
+    if (s_rtx_ccount == 0U || force_new_cluster ||
+        s_rtx_clusters[s_rtx_ccount - 1U].count >= SW_RTX_CLUSTER_SZ) {
+        if (s_rtx_ccount < SW_RTX_MAX_CLUSTERS) {
+            SwRtxCluster *nc = &s_rtx_clusters[s_rtx_ccount++];
+            nc->min_x = 0x7FFFFFFF; nc->min_y = 0x7FFFFFFF; nc->min_z = 0x7FFFFFFF;
+            nc->max_x = -0x7FFFFFFF; nc->max_y = -0x7FFFFFFF; nc->max_z = -0x7FFFFFFF;
+            nc->start = (uint16_t)s_rtx_tcount;
+            nc->count = 0U;
+        }
+    }
+    if (s_rtx_ccount == 0U) return;
+
+    SwRtxTri *rt = &s_rtx_tris[s_rtx_tcount++];
+    rt->v0x = c0->vx; rt->v0y = c0->vy; rt->v0z = c0->vz;
+    rt->e1x = c1->vx - c0->vx; rt->e1y = c1->vy - c0->vy; rt->e1z = c1->vz - c0->vz;
+    rt->e2x = c2->vx - c0->vx; rt->e2y = c2->vy - c0->vy; rt->e2z = c2->vz - c0->vz;
+    rt->ramp  = ramp & 7U;
+    rt->shade = (shade < 2U) ? 2U : ((shade > 31U) ? 31U : shade);
+    rt->pad[0] = 0U; rt->pad[1] = 0U;
+
+    fx16_t lx = c0->vx, hx = c0->vx;
+    if (c1->vx < lx) lx = c1->vx;
+    if (c2->vx < lx) lx = c2->vx;
+    if (c1->vx > hx) hx = c1->vx;
+    if (c2->vx > hx) hx = c2->vx;
+
+    fx16_t ly = c0->vy, hy = c0->vy;
+    if (c1->vy < ly) ly = c1->vy;
+    if (c2->vy < ly) ly = c2->vy;
+    if (c1->vy > hy) hy = c1->vy;
+    if (c2->vy > hy) hy = c2->vy;
+
+    fx16_t lz = c0->vz, hz = c0->vz;
+    if (c1->vz < lz) lz = c1->vz;
+    if (c2->vz < lz) lz = c2->vz;
+    if (c1->vz > hz) hz = c1->vz;
+    if (c2->vz > hz) hz = c2->vz;
+
+    SwRtxCluster *cl = &s_rtx_clusters[s_rtx_ccount - 1U];
+    if (lx < cl->min_x) cl->min_x = lx;
+    if (ly < cl->min_y) cl->min_y = ly;
+    if (lz < cl->min_z) cl->min_z = lz;
+    if (hx > cl->max_x) cl->max_x = hx;
+    if (hy > cl->max_y) cl->max_y = hy;
+    if (hz > cl->max_z) cl->max_z = hz;
+    cl->count++;
+
+    if (lx < s_rtx_min_x) s_rtx_min_x = lx;
+    if (ly < s_rtx_min_y) s_rtx_min_y = ly;
+    if (lz < s_rtx_min_z) s_rtx_min_z = lz;
+    if (hx > s_rtx_max_x) s_rtx_max_x = hx;
+    if (hy > s_rtx_max_y) s_rtx_max_y = hy;
+    if (hz > s_rtx_max_z) s_rtx_max_z = hz;
+}
+
+static void sw_draw_mesh(const SwVertex *verts, uint32_t vcount,
+                         const SwTri *tris, uint32_t tcount) {
+    if (!verts || !tris || vcount == 0U || tcount == 0U || !s_vcache) return;
+    uint8_t *fb = sw_get_fb();
+    if (!fb) return;
+
+    if (s_mv_dirty) {
+        sw_mat4_mul(&s_mv, &s_view, &s_model);
+        s_mv_dirty = false;
+    }
+
+    uint32_t vc = (vcount > SW_MAX_VERTS) ? SW_MAX_VERTS : vcount;
+    const fx16_t *m = s_mv.m;
+
+    for (uint32_t i = 0; i < vc; i++) {
+        const SwVertex *v = &verts[i];
+        SwClipVert *cv = &s_vcache[i];
+        cv->vx = sw_fx_mul(m[0], v->x) + sw_fx_mul(m[1], v->y) + sw_fx_mul(m[2],  v->z) + m[3];
+        cv->vy = sw_fx_mul(m[4], v->x) + sw_fx_mul(m[5], v->y) + sw_fx_mul(m[6],  v->z) + m[7];
+        cv->vz = sw_fx_mul(m[8], v->x) + sw_fx_mul(m[9], v->y) + sw_fx_mul(m[10], v->z) + m[11];
+
+        fx16_t tnx = sw_fx_mul(m[0], v->nx) + sw_fx_mul(m[1], v->ny) + sw_fx_mul(m[2],  v->nz);
+        fx16_t tny = sw_fx_mul(m[4], v->nx) + sw_fx_mul(m[5], v->ny) + sw_fx_mul(m[6],  v->nz);
+        fx16_t tnz = sw_fx_mul(m[8], v->nx) + sw_fx_mul(m[9], v->ny) + sw_fx_mul(m[10], v->nz);
+        /* Re-normalize so scaled meshes preserve full lighting intensity */
+        sw_vec3_norm(&tnx, &tny, &tnz);
+        uint8_t sh = sw_calc_shade(cv->vx, cv->vy, cv->vz, tnx, tny, tnz);
+        cv->shade = FX_FROM_INT(sh);
+        cv->u     = ((fx16_t)v->u) << 8;
+        cv->v     = ((fx16_t)v->v) << 8;
+        cv->ramp  = v->ramp;
+    }
+
+    bool rtx_rec = ((s_flags & SWREND_FLAG_RTX) != 0U) && sw_rtx_ensure_alloc();
+    bool rtx_new_cl = true;
+    uint8_t tex_ramp = 0xFFU;
+    if (rtx_rec && s_mode == SWREND_MODE_TEX && s_tex && s_tex->pixels && s_tex->w > 0U && s_tex->h > 0U) {
+        uint32_t mid = ((uint32_t)(s_tex->h >> 1) * (uint32_t)s_tex->w) + (uint32_t)(s_tex->w >> 1);
+        tex_ramp = (uint8_t)(s_tex->pixels[mid] >> 5);
+    }
+
+    for (uint32_t i = 0; i < tcount; i++) {
+        const SwTri *tr = &tris[i];
+        if (tr->i0 >= vc || tr->i1 >= vc || tr->i2 >= vc) continue;
+        s_stats.tris_submitted++;
+        const SwClipVert *c0 = &s_vcache[tr->i0];
+        const SwClipVert *c1 = &s_vcache[tr->i1];
+        const SwClipVert *c2 = &s_vcache[tr->i2];
+
+        if (c0->vz < SW_Z_NEAR && c1->vz < SW_Z_NEAR && c2->vz < SW_Z_NEAR) {
+            s_stats.tris_culled++;
+            continue;
+        }
+
+        uint8_t flat_sh = (uint8_t)(FX_TO_INT((c0->shade + c1->shade + c2->shade) / 3));
+        bool is_refl_mesh = (rtx_rec && s_mat.specular >= 12U);
+        s_cur_refl_code = 0U;
+        if (s_mode == SWREND_MODE_FLAT || is_refl_mesh) {
+            fx16_t e1x = c1->vx - c0->vx, e1y = c1->vy - c0->vy, e1z = c1->vz - c0->vz;
+            fx16_t e2x = c2->vx - c0->vx, e2y = c2->vy - c0->vy, e2z = c2->vz - c0->vz;
+            fx16_t fnx = sw_fx_mul(e2y, e1z) - sw_fx_mul(e2z, e1y);
+            fx16_t fny = sw_fx_mul(e2z, e1x) - sw_fx_mul(e2x, e1z);
+            fx16_t fnz = sw_fx_mul(e2x, e1y) - sw_fx_mul(e2y, e1x);
+            sw_vec3_norm(&fnx, &fny, &fnz);
+            if (is_refl_mesh) {
+                s_cur_refl_code = sw_encode_normal(fnx, fny, fnz);
+            }
+            if (s_mode == SWREND_MODE_FLAT) {
+                flat_sh = sw_calc_shade((c0->vx + c1->vx + c2->vx) / 3,
+                                        (c0->vy + c1->vy + c2->vy) / 3,
+                                        (c0->vz + c1->vz + c2->vz) / 3,
+                                        fnx, fny, fnz);
+            }
+        }
+
+        if (rtx_rec) {
+            uint8_t rr = (tex_ramp != 0xFFU) ? tex_ramp : tr->ramp;
+            uint8_t rs = (flat_sh < 29U) ? (uint8_t)(flat_sh + 2U) : 31U;
+            sw_rtx_add_tri(c0, c1, c2, rr, rs, rtx_new_cl);
+            rtx_new_cl = false;
+        }
+
+        sw_clip_and_raster(fb, c0, c1, c2, tr->ramp, flat_sh);
+    }
+    s_cur_refl_code = 0U;
+}
+
+static void sw_blit_sprite(int x, int y, const SwTexture *tex, uint8_t key_col) {
+    if (!tex || !tex->pixels) return;
+    uint8_t *fb = sw_get_fb();
+    if (!fb) return;
+    for (int py = 0; py < (int)tex->h; py++) {
+        int dy = y + py;
+        if (dy < 0 || dy >= s_h) continue;
+        const uint8_t *src = tex->pixels + (uint32_t)py * (uint32_t)tex->w;
+        uint8_t *dst = fb + dy * s_w;
+        for (int px = 0; px < (int)tex->w; px++) {
+            int dx = x + px;
+            if (dx < 0 || dx >= s_w) continue;
+            uint8_t c = src[px];
+            if (c != key_col) {
+                dst[dx] = c;
+                s_stats.pixels_drawn++;
+            }
+        }
+    }
+}
+
+/* =========================================================================
+ * Fixed-Point Ray Tracer (Primary + Hard Shadow + Specular + 1-Bounce Mirror)
+ * ========================================================================= */
+
+static uint8_t sw_rt_trace(const SwRtScene *sc, const SwRtSphere *sp, uint32_t scount,
+                           fx16_t ox, fx16_t oy, fx16_t oz,
+                           fx16_t dx, fx16_t dy, fx16_t dz,
+                           int depth) {
+    fx16_t best_t = FX_FROM_INT(120);
+    int    hit_id = -2; /* -2=sky, -1=floor, >=0=sphere index */
+
+    /* 1. Intersect spheres */
+    for (uint32_t i = 0; i < scount; i++) {
+        fx16_t ocx = ox - sp[i].cx;
+        fx16_t ocy = oy - sp[i].cy;
+        fx16_t ocz = oz - sp[i].cz;
+        fx16_t b = sw_fx_mul(ocx, dx) + sw_fx_mul(ocy, dy) + sw_fx_mul(ocz, dz);
+        fx16_t c = sw_fx_mul(ocx, ocx) + sw_fx_mul(ocy, ocy) + sw_fx_mul(ocz, ocz)
+                 - sw_fx_mul(sp[i].radius, sp[i].radius);
+        fx16_t disc = sw_fx_mul(b, b) - c;
+        if (disc > 0) {
+            fx16_t t = -b - sw_fx_sqrt(disc);
+            if (t > 256 && t < best_t) {
+                best_t = t;
+                hit_id = (int)i;
+            }
+        }
+    }
+
+    /* 2. Intersect infinite checkerboard floor plane (y = floor_y) */
+    if (dy < -128) {
+        fx16_t tf = sw_fx_div(sc->floor_y - oy, dy);
+        if (tf > 256 && tf < best_t) {
+            best_t = tf;
+            hit_id = -1;
+        }
+    }
+
+    /* Sky gradient on miss */
+    if (hit_id == -2) {
+        int32_t sky = 4 + ((dy > 0) ? (FX_TO_INT(dy * 18)) : 0);
+        if (sky < 2) sky = 2;
+        if (sky > 22) sky = 22;
+        return (uint8_t)((SWREND_RAMP_BLUE << 5) | (uint8_t)sky);
+    }
+
+    /* Hit point P and surface normal N */
+    fx16_t hx = ox + sw_fx_mul(dx, best_t);
+    fx16_t hy = oy + sw_fx_mul(dy, best_t);
+    fx16_t hz = oz + sw_fx_mul(dz, best_t);
+
+    fx16_t nx, ny, nz;
+    uint8_t ramp, reflect, spec_str;
+    if (hit_id == -1) {
+        nx = 0; ny = FX_ONE; nz = 0;
+        int32_t cx = FX_TO_INT(hx);
+        int32_t cz = FX_TO_INT(hz);
+        bool chk = (((cx ^ cz) & 1) != 0);
+        ramp     = chk ? SWREND_RAMP_GRAY : SWREND_RAMP_CYAN;
+        reflect  = 1U;
+        spec_str = 6U;
+    } else {
+        const SwRtSphere *s = &sp[hit_id];
+        nx = sw_fx_div(hx - s->cx, s->radius);
+        ny = sw_fx_div(hy - s->cy, s->radius);
+        nz = sw_fx_div(hz - s->cz, s->radius);
+        ramp     = s->ramp & 7U;
+        reflect  = s->reflect;
+        spec_str = s->spec_str;
+    }
+
+    /* Vector from hit point to point light */
+    fx16_t lx = sc->light_pos.x - hx;
+    fx16_t ly = sc->light_pos.y - hy;
+    fx16_t lz = sc->light_pos.z - hz;
+    int64_t l2 = ((int64_t)lx * lx + (int64_t)ly * ly + (int64_t)lz * lz) >> FX_SHIFT;
+    fx16_t ldist = (l2 > 0 && l2 < 0x7FFFFFFFLL) ? sw_fx_sqrt((fx16_t)l2) : FX_ONE;
+    if (ldist < 256) ldist = 256;
+    lx = sw_fx_div(lx, ldist);
+    ly = sw_fx_div(ly, ldist);
+    lz = sw_fx_div(lz, ldist);
+
+    /* 3. Shadow ray test against all spheres */
+    bool in_shadow = false;
+    fx16_t sx = hx + (nx >> 7);
+    fx16_t sy = hy + (ny >> 7);
+    fx16_t sz = hz + (nz >> 7);
+    for (uint32_t i = 0; i < scount; i++) {
+        fx16_t ocx = sx - sp[i].cx;
+        fx16_t ocy = sy - sp[i].cy;
+        fx16_t ocz = sz - sp[i].cz;
+        fx16_t b = sw_fx_mul(ocx, lx) + sw_fx_mul(ocy, ly) + sw_fx_mul(ocz, lz);
+        fx16_t c = sw_fx_mul(ocx, ocx) + sw_fx_mul(ocy, ocy) + sw_fx_mul(ocz, ocz)
+                 - sw_fx_mul(sp[i].radius, sp[i].radius);
+        fx16_t disc = sw_fx_mul(b, b) - c;
+        if (disc > 0) {
+            fx16_t ts = -b - sw_fx_sqrt(disc);
+            if (ts > 128 && ts < ldist) {
+                in_shadow = true;
+                break;
+            }
+        }
+    }
+
+    int32_t sh = (int32_t)sc->ambient;
+    if (!in_shadow) {
+        fx16_t ndotl = sw_fx_mul(nx, lx) + sw_fx_mul(ny, ly) + sw_fx_mul(nz, lz);
+        if (ndotl > 0) {
+            sh += (int32_t)(((int64_t)ndotl * (int64_t)(23 - (int32_t)sc->ambient)) >> FX_SHIFT);
+            /* Blinn-Phong specular highlight (H = normalize(L - D)) */
+            if (spec_str > 0U) {
+                fx16_t hx2 = lx - dx, hy2 = ly - dy, hz2 = lz - dz;
+                sw_vec3_norm(&hx2, &hy2, &hz2);
+                fx16_t ndoth = sw_fx_mul(nx, hx2) + sw_fx_mul(ny, hy2) + sw_fx_mul(nz, hz2);
+                if (ndoth > 0) {
+                    fx16_t sp2 = sw_fx_mul(ndoth, ndoth);
+                    fx16_t sp4 = sw_fx_mul(sp2, sp2);
+                    fx16_t sp8 = sw_fx_mul(sp4, sp4);
+                    sh += (int32_t)(((int64_t)sp8 * (int64_t)spec_str) >> FX_SHIFT);
+                }
+            }
+        }
+    }
+    if (hit_id == -1) {
+        /* Distance attenuation on floor */
+        int32_t att = FX_TO_INT(best_t) / 2;
+        sh -= att;
+    }
+    if (sh < 2) sh = 2;
+    if (sh > 31) sh = 31;
+
+    uint8_t base_col = (uint8_t)((ramp << 5) | (uint8_t)sh);
+
+    /* 4. 1-Bounce Mirror Reflection */
+    if (depth > 0 && reflect > 0U) {
+        fx16_t ddotn = sw_fx_mul(dx, nx) + sw_fx_mul(dy, ny) + sw_fx_mul(dz, nz);
+        fx16_t rx = dx - (sw_fx_mul(ddotn, nx) << 1);
+        fx16_t ry = dy - (sw_fx_mul(ddotn, ny) << 1);
+        fx16_t rz = dz - (sw_fx_mul(ddotn, nz) << 1);
+        uint8_t rcol = sw_rt_trace(sc, sp, scount, sx, sy, sz, rx, ry, rz, depth - 1);
+        uint8_t r_sh = rcol & 31U;
+        uint8_t b_sh = base_col & 31U;
+        /* Blend reflected luminance; adopt reflected hue on strong mirror surfaces */
+        uint8_t mix_sh = (uint8_t)((b_sh * 2U + r_sh * 2U) >> 2);
+        if (mix_sh > 31U) mix_sh = 31U;
+        uint8_t out_ramp = (hit_id >= 0 && reflect >= 2U && r_sh > 10U)
+            ? (uint8_t)(rcol >> 5) : ramp;
+        return (uint8_t)((out_ramp << 5) | mix_sh);
+    }
+
+    return base_col;
+}
+
+static void sw_raytrace_frame(const SwRtScene *scene,
+                              const SwRtSphere *spheres, uint32_t scount) {
+    if (!scene) return;
+    uint8_t *fb = sw_get_fb();
+    if (!fb) return;
+
+    int step = (scene->step <= 1U) ? 1 : ((scene->step >= 4U) ? 4 : 2);
+    const fx16_t inv_f = sw_fx_div(FX_ONE, s_use_v12 ? FX_FROM_INT(400) : FX_FROM_INT(170));
+    int vp_x0 = s_vp_x, vp_x1 = s_vp_x + s_vp_w;
+    int vp_y0 = s_vp_y, vp_y1 = s_vp_y + s_vp_h;
+    int cx = vp_x0 + (s_vp_w >> 1);
+    int cy = vp_y0 + (s_vp_h >> 1);
+
+    for (int py = vp_y0; py < vp_y1; py += step) {
+        fx16_t dy0 = sw_fx_mul(FX_FROM_INT(cy - py), inv_f);
+        for (int px = vp_x0; px < vp_x1; px += step) {
+            fx16_t dx0 = sw_fx_mul(FX_FROM_INT(px - cx), inv_f);
+            fx16_t dz0 = FX_ONE;
+            sw_vec3_norm(&dx0, &dy0, &dz0);
+            uint8_t col = sw_rt_trace(scene, spheres, scount,
+                                      scene->cam_pos.x, scene->cam_pos.y, scene->cam_pos.z,
+                                      dx0, dy0, dz0, 1);
+            if (step == 1) {
+                fb[py * s_w + px] = col;
+                s_stats.pixels_drawn++;
+            } else {
+                for (int by = 0; by < step && py + by < vp_y1; by++) {
+                    uint8_t *row = fb + (uint32_t)(py + by) * (uint32_t)s_w + (uint32_t)px;
+                    for (int bx = 0; bx < step && px + bx < vp_x1; bx++) {
+                        row[bx] = col;
+                        s_stats.pixels_drawn++;
+                    }
+                }
+            }
+        }
+    }
+    s_stats.tris_drawn = scount;
+}
+
+/* =========================================================================
+ * Hybrid Mesh RTX (BVH-Cluster Triangle Shadow & 1-Bounce Reflection Pass)
+ *   - Runs transparently on ANY 3D mesh drawn via draw_mesh() when
+ *     SWREND_FLAG_RTX is enabled:
+ *     1. Background: Ray-traced reflective checkerboard floor with real
+ *        BVH-mesh hard shadows + 1-bounce mirror reflections of the 3D mesh,
+ *        plus atmospheric sky gradient & directional sun disc.
+ *     2. Foreground: Real BVH-mesh self-shadows + glossy Fresnel/reflection.
+ * ========================================================================= */
+
+typedef struct {
+    fx16_t  ox, oy, oz;
+    fx16_t  dx, dy, dz;
+    fx16_t  idx, idy, idz;
+    uint8_t hx, hy, hz;
+    uint8_t pad;
+} SwRtxRay;
+
+static void sw_rtx_prep_ray(SwRtxRay *r,
+                            fx16_t ox, fx16_t oy, fx16_t oz,
+                            fx16_t dx, fx16_t dy, fx16_t dz) {
+    r->ox = ox; r->oy = oy; r->oz = oz;
+    r->dx = dx; r->dy = dy; r->dz = dz;
+    r->hx = (dx >= 64 || dx <= -64) ? 1U : 0U;
+    r->hy = (dy >= 64 || dy <= -64) ? 1U : 0U;
+    r->hz = (dz >= 64 || dz <= -64) ? 1U : 0U;
+    r->idx = r->hx ? sw_fx_div(FX_ONE, dx) : 0;
+    r->idy = r->hy ? sw_fx_div(FX_ONE, dy) : 0;
+    r->idz = r->hz ? sw_fx_div(FX_ONE, dz) : 0;
+    r->pad = 0U;
+}
+
+static bool sw_rtx_hit_aabb(const SwRtxRay *r,
+                            fx16_t min_x, fx16_t min_y, fx16_t min_z,
+                            fx16_t max_x, fx16_t max_y, fx16_t max_z,
+                            fx16_t max_t) {
+    fx16_t tmin = 0;
+    fx16_t tmax = max_t;
+    if (r->hx) {
+        fx16_t t1 = sw_fx_mul(min_x - r->ox, r->idx);
+        fx16_t t2 = sw_fx_mul(max_x - r->ox, r->idx);
+        if (t1 > t2) { fx16_t tt = t1; t1 = t2; t2 = tt; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmax < tmin) return false;
+    } else if (r->ox < min_x || r->ox > max_x) {
+        return false;
+    }
+    if (r->hy) {
+        fx16_t t1 = sw_fx_mul(min_y - r->oy, r->idy);
+        fx16_t t2 = sw_fx_mul(max_y - r->oy, r->idy);
+        if (t1 > t2) { fx16_t tt = t1; t1 = t2; t2 = tt; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmax < tmin) return false;
+    } else if (r->oy < min_y || r->oy > max_y) {
+        return false;
+    }
+    if (r->hz) {
+        fx16_t t1 = sw_fx_mul(min_z - r->oz, r->idz);
+        fx16_t t2 = sw_fx_mul(max_z - r->oz, r->idz);
+        if (t1 > t2) { fx16_t tt = t1; t1 = t2; t2 = tt; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmax < tmin) return false;
+    } else if (r->oz < min_z || r->oz > max_z) {
+        return false;
+    }
+    return true;
+}
+
+static int16_t sw_rtx_bvh_build_rec(uint8_t *idx, uint32_t start, uint32_t count) {
+    if (count == 0U || s_rtx_bvh_cnt >= SW_RTX_MAX_BVH) return -1;
+    int16_t nid = (int16_t)s_rtx_bvh_cnt++;
+    SwRtxBvhNode *n = &s_rtx_bvh[nid];
+
+    fx16_t lx = 0x7FFFFFFF, ly = 0x7FFFFFFF, lz = 0x7FFFFFFF;
+    fx16_t hx = -0x7FFFFFFF, hy = -0x7FFFFFFF, hz = -0x7FFFFFFF;
+    for (uint32_t i = 0U; i < count; i++) {
+        const SwRtxCluster *cl = &s_rtx_clusters[idx[start + i]];
+        if (cl->min_x < lx) lx = cl->min_x;
+        if (cl->min_y < ly) ly = cl->min_y;
+        if (cl->min_z < lz) lz = cl->min_z;
+        if (cl->max_x > hx) hx = cl->max_x;
+        if (cl->max_y > hy) hy = cl->max_y;
+        if (cl->max_z > hz) hz = cl->max_z;
+    }
+    n->min_x = lx; n->min_y = ly; n->min_z = lz;
+    n->max_x = hx; n->max_y = hy; n->max_z = hz;
+
+    if (count == 1U || s_rtx_bvh_cnt + 2U > SW_RTX_MAX_BVH) {
+        n->left  = -1;
+        n->right = (int16_t)idx[start];
+        return nid;
+    }
+
+    fx16_t ex = hx - lx, ey = hy - ly, ez = hz - lz;
+    int axis = (ex >= ey && ex >= ez) ? 0 : ((ey >= ez) ? 1 : 2);
+    fx16_t mid = (axis == 0) ? ((lx >> 1) + (hx >> 1))
+               : ((axis == 1) ? ((ly >> 1) + (hy >> 1)) : ((lz >> 1) + (hz >> 1)));
+
+    uint32_t lo = start, hi = start + count;
+    while (lo < hi) {
+        const SwRtxCluster *cl = &s_rtx_clusters[idx[lo]];
+        fx16_t c = (axis == 0) ? ((cl->min_x >> 1) + (cl->max_x >> 1))
+                 : ((axis == 1) ? ((cl->min_y >> 1) + (cl->max_y >> 1))
+                                : ((cl->min_z >> 1) + (cl->max_z >> 1)));
+        if (c < mid) {
+            lo++;
+        } else {
+            hi--;
+            uint8_t tmp = idx[lo]; idx[lo] = idx[hi]; idx[hi] = tmp;
+        }
+    }
+    uint32_t left_cnt = lo - start;
+    if (left_cnt == 0U || left_cnt == count) left_cnt = count >> 1;
+
+    n->left  = sw_rtx_bvh_build_rec(idx, start, left_cnt);
+    n->right = sw_rtx_bvh_build_rec(idx, start + left_cnt, count - left_cnt);
+    return nid;
+}
+
+static void sw_rtx_build_bvh(void) {
+    s_rtx_bvh_cnt = 0U;
+    s_rtx_last_sh_tri = -1;
+    if (s_rtx_ccount == 0U || !s_rtx_clusters) return;
+    uint8_t idx[SW_RTX_MAX_CLUSTERS];
+    uint32_t cnt = (s_rtx_ccount > SW_RTX_MAX_CLUSTERS) ? SW_RTX_MAX_CLUSTERS : s_rtx_ccount;
+    for (uint32_t i = 0U; i < cnt; i++) idx[i] = (uint8_t)i;
+    (void)sw_rtx_bvh_build_rec(idx, 0U, cnt);
+}
+
+static bool sw_rtx_hit_tri(const SwRtxRay *r, const SwRtxTri *tr, fx16_t max_t, fx16_t *out_t) {
+    fx16_t px = sw_fx_mul(r->dy, tr->e2z) - sw_fx_mul(r->dz, tr->e2y);
+    fx16_t py = sw_fx_mul(r->dz, tr->e2x) - sw_fx_mul(r->dx, tr->e2z);
+    fx16_t pz = sw_fx_mul(r->dx, tr->e2y) - sw_fx_mul(r->dy, tr->e2x);
+    fx16_t det = sw_fx_mul(tr->e1x, px) + sw_fx_mul(tr->e1y, py) + sw_fx_mul(tr->e1z, pz);
+    if (det > -16 && det < 16) return false;
+
+    fx16_t tx = r->ox - tr->v0x;
+    fx16_t ty = r->oy - tr->v0y;
+    fx16_t tz = r->oz - tr->v0z;
+    fx16_t u_num = sw_fx_mul(tx, px) + sw_fx_mul(ty, py) + sw_fx_mul(tz, pz);
+    fx16_t t;
+    if (det > 0) {
+        if (u_num < 0 || u_num > det) return false;
+        fx16_t qx = sw_fx_mul(ty, tr->e1z) - sw_fx_mul(tz, tr->e1y);
+        fx16_t qy = sw_fx_mul(tz, tr->e1x) - sw_fx_mul(tx, tr->e1z);
+        fx16_t qz = sw_fx_mul(tx, tr->e1y) - sw_fx_mul(ty, tr->e1x);
+        fx16_t v_num = sw_fx_mul(r->dx, qx) + sw_fx_mul(r->dy, qy) + sw_fx_mul(r->dz, qz);
+        if (v_num < 0 || u_num + v_num > det) return false;
+        fx16_t t_num = sw_fx_mul(tr->e2x, qx) + sw_fx_mul(tr->e2y, qy) + sw_fx_mul(tr->e2z, qz);
+        if (t_num <= 0) return false;
+        t = sw_fx_div(t_num, det);
+    } else {
+        if (u_num > 0 || u_num < det) return false;
+        fx16_t qx = sw_fx_mul(ty, tr->e1z) - sw_fx_mul(tz, tr->e1y);
+        fx16_t qy = sw_fx_mul(tz, tr->e1x) - sw_fx_mul(tx, tr->e1z);
+        fx16_t qz = sw_fx_mul(tx, tr->e1y) - sw_fx_mul(ty, tr->e1x);
+        fx16_t v_num = sw_fx_mul(r->dx, qx) + sw_fx_mul(r->dy, qy) + sw_fx_mul(r->dz, qz);
+        if (v_num > 0 || u_num + v_num < det) return false;
+        fx16_t t_num = sw_fx_mul(tr->e2x, qx) + sw_fx_mul(tr->e2y, qy) + sw_fx_mul(tr->e2z, qz);
+        if (t_num >= 0) return false;
+        t = sw_fx_div(-t_num, -det);
+    }
+    if (t > 2048 && t < max_t) {
+        *out_t = t;
+        return true;
+    }
+    return false;
+}
+
+static bool sw_rtx_intersect_mesh(const SwRtxRay *r, fx16_t max_t,
+                                  bool any_hit, uint8_t *out_col, fx16_t *out_t) {
+    if (!s_rtx_tris || !s_rtx_clusters || s_rtx_bvh_cnt == 0U) return false;
+
+    /* Fast O(1) spatial coherence test against last shadow-occluding triangle */
+    if (any_hit && s_rtx_last_sh_tri >= 0 && (uint32_t)s_rtx_last_sh_tri < s_rtx_tcount) {
+        fx16_t tc;
+        if (sw_rtx_hit_tri(r, &s_rtx_tris[s_rtx_last_sh_tri], max_t, &tc)) {
+            if (out_col) {
+                const SwRtxTri *tr = &s_rtx_tris[s_rtx_last_sh_tri];
+                *out_col = (uint8_t)((tr->ramp << 5) | tr->shade);
+            }
+            if (out_t) *out_t = tc;
+            return true;
+        }
+    }
+
+    fx16_t best_t = max_t;
+    bool hit = false;
+    uint8_t best_col = 0U;
+
+    int16_t stack[24];
+    int sp = 0;
+    stack[sp++] = 0;
+
+    while (sp > 0) {
+        const SwRtxBvhNode *n = &s_rtx_bvh[stack[--sp]];
+        if (!sw_rtx_hit_aabb(r, n->min_x, n->min_y, n->min_z,
+                             n->max_x, n->max_y, n->max_z, best_t)) {
+            continue;
+        }
+        if (n->left < 0) {
+            const SwRtxCluster *cl = &s_rtx_clusters[n->right];
+            uint32_t end = (uint32_t)cl->start + (uint32_t)cl->count;
+            for (uint32_t i = (uint32_t)cl->start; i < end; i++) {
+                fx16_t t;
+                if (sw_rtx_hit_tri(r, &s_rtx_tris[i], best_t, &t)) {
+                    best_t = t;
+                    hit = true;
+                    best_col = (uint8_t)((s_rtx_tris[i].ramp << 5) | s_rtx_tris[i].shade);
+                    if (any_hit) {
+                        s_rtx_last_sh_tri = (int32_t)i;
+                        if (out_col) *out_col = best_col;
+                        if (out_t) *out_t = best_t;
+                        return true;
+                    }
+                }
+            }
+        } else {
+            if (sp + 2 <= 24) {
+                if (n->right >= 0) stack[sp++] = n->right;
+                if (n->left  >= 0) stack[sp++] = n->left;
+            }
+        }
+    }
+    if (hit) {
+        if (out_col) *out_col = best_col;
+        if (out_t) *out_t = best_t;
+    }
+    return hit;
+}
+
+static void sw_rtx_resolve(void) {
+    s_rtx_resolved = true;
+    uint8_t *fb = sw_get_fb();
+    if (!fb || !s_zbuf || s_rtx_tcount == 0U) return;
+
+    /* Build fast Binary BVH over real scene triangle clusters once per frame */
+    sw_rtx_build_bvh();
+    if (s_rtx_bvh_cnt == 0U) return;
+
+    int step = (s_rtx_step <= 1U) ? 1 : ((s_rtx_step >= 4U) ? 4 : 2);
+    if (s_res_scale > 1U) {
+        step /= (int)s_res_scale;
+        if (step < 1) step = 1;
+    }
+    int vp_x0 = s_vp_x, vp_x1 = s_vp_x + s_vp_w;
+    int vp_y0 = s_vp_y, vp_y1 = s_vp_y + s_vp_h;
+    int32_t half_w = s_vp_w >> 1;
+    int32_t half_h = s_vp_h >> 1;
+    int cx = vp_x0 + half_w;
+    int cy = vp_y0 + half_h;
+
+    fx16_t f_leg  = (s_res_scale > 1U) ? (s_focal / (int32_t)s_res_scale) : s_focal;
+    fx16_t eff_fx = s_use_proj ? sw_fx_mul(s_proj.m[0], FX_FROM_INT(half_w)) : f_leg;
+    fx16_t eff_fy = s_use_proj ? sw_fx_mul(s_proj.m[5], FX_FROM_INT(half_h)) : f_leg;
+    if (eff_fx < FX_FROM_INT(20)) eff_fx = FX_FROM_INT(20);
+    if (eff_fy < FX_FROM_INT(20)) eff_fy = FX_FROM_INT(20);
+    fx16_t inv_fx = sw_fx_div(FX_ONE, eff_fx);
+    fx16_t inv_fy = sw_fx_div(FX_ONE, eff_fy);
+
+    /* Shadow ray direction template (world-anchored view-space light L) */
+    SwRtxRay sh_tmpl;
+    sw_rtx_prep_ray(&sh_tmpl, 0, 0, 0, s_light_view.x, s_light_view.y, s_light_view.z);
+    fx16_t l_off_x = s_light_view.x >> 4;
+    fx16_t l_off_y = s_light_view.y >> 4;
+    fx16_t l_off_z = s_light_view.z >> 4;
+
+    for (int py = vp_y0; py < vp_y1; py += step) {
+        fx16_t ry_un = sw_fx_mul(FX_FROM_INT(cy - py), inv_fy);
+        uint32_t row_off = (uint32_t)py * (uint32_t)s_w;
+        for (int px = vp_x0; px < vp_x1; px += step) {
+            uint16_t zv = s_zbuf[row_off + (uint32_t)px];
+            /* Pure-mesh RTX: never synthesize background sky or floor pixels */
+            if (zv == SW_Z_FAR_U16) continue;
+
+            fx16_t rx_un = sw_fx_mul(FX_FROM_INT(px - cx), inv_fx);
+            fx16_t vz = ((fx16_t)zv) << 9;
+            fx16_t vx = sw_fx_mul(rx_un, vz);
+            fx16_t vy = sw_fx_mul(ry_un, vz);
+
+            /* 1) Real BVH hard shadow ray against scene geometry */
+            SwRtxRay sray = sh_tmpl;
+            sray.ox = vx + l_off_x;
+            sray.oy = vy + l_off_y;
+            sray.oz = vz + l_off_z;
+            bool in_sh = sw_rtx_intersect_mesh(&sray, FX_FROM_INT(30), true, NULL, NULL);
+
+            /* 2) Real 1-bounce mirror reflection using exact encoded triangle normal & configurable attenuation */
+            bool has_refl = false;
+            uint8_t rcol = 0U;
+            uint32_t r_weight = 0U; /* 0..16 blend weight */
+            uint8_t rcode = (s_rtx_refl && s_rtx_refl_cfg.strength > 0U && s_rtx_refl_cfg.max_dist > 0)
+                            ? s_rtx_refl[row_off + (uint32_t)px] : 0U;
+            if (rcode > 0U && rcode <= s_rtx_ncount) {
+                const SwVec3 *nv = &s_rtx_norms[rcode - 1U];
+                fx16_t nx = nv->x;
+                fx16_t ny = nv->y;
+                fx16_t nz = nv->z;
+
+                fx16_t d_dot_n = sw_fx_mul(rx_un, nx) + sw_fx_mul(ry_un, ny) + nz;
+                if (d_dot_n > 0) {
+                    nx = -nx; ny = -ny; nz = -nz;
+                    d_dot_n = -d_dot_n;
+                }
+                fx16_t two_dn = d_dot_n << 1;
+                fx16_t rdx = rx_un - sw_fx_mul(two_dn, nx);
+                fx16_t rdy = ry_un - sw_fx_mul(two_dn, ny);
+                fx16_t rdz = FX_ONE - sw_fx_mul(two_dn, nz);
+
+                SwRtxRay rray;
+                sw_rtx_prep_ray(&rray, vx + (nx >> 3), vy + (ny >> 3), vz + (nz >> 3),
+                                rdx, rdy, rdz);
+                fx16_t hit_t = 0;
+                if (sw_rtx_intersect_mesh(&rray, s_rtx_refl_cfg.max_dist, false, &rcol, &hit_t)) {
+                    /* Program-configured distance falloff + grazing-angle Fresnel boost */
+                    int32_t decay = (int32_t)(((int64_t)hit_t * (int64_t)s_rtx_refl_cfg.falloff) >> (FX_SHIFT + 1));
+                    fx16_t ndotv = -d_dot_n;
+                    if (ndotv > FX_ONE) ndotv = FX_ONE;
+                    int32_t fres = (int32_t)(((int64_t)(FX_ONE - ndotv) * (int64_t)s_rtx_refl_cfg.fresnel) >> FX_SHIFT);
+                    int32_t w = (int32_t)s_rtx_refl_cfg.strength + fres - decay;
+                    if (w < (int32_t)s_rtx_refl_cfg.min_weight) w = (int32_t)s_rtx_refl_cfg.min_weight;
+                    if (w > 16) w = 16;
+                    if (w > 0) {
+                        has_refl = true;
+                        r_weight = (uint32_t)w;
+                    }
+                }
+            }
+
+            if (!in_sh && !has_refl) continue;
+
+            for (int by = 0; by < step && py + by < vp_y1; by++) {
+                uint32_t ro = (uint32_t)(py + by) * (uint32_t)s_w + (uint32_t)px;
+                for (int bx = 0; bx < step && px + bx < vp_x1; bx++) {
+                    uint16_t z_sub = s_zbuf[ro + (uint32_t)bx];
+                    if (z_sub == SW_Z_FAR_U16) continue;
+                    /* Depth-aware splat: prevent shadow/reflection bleed across object silhouettes */
+                    int32_t zdiff = (int32_t)z_sub - (int32_t)zv;
+                    if (zdiff < -96 || zdiff > 96) continue;
+
+                    uint8_t c = fb[ro + (uint32_t)bx];
+                    uint8_t base_sh = c & 31U;
+                    if (in_sh) {
+                        base_sh = (uint8_t)(((uint32_t)base_sh * 7U) >> 4);
+                        if (base_sh < s_mat.ambient) {
+                            base_sh = (s_mat.ambient > 2U) ? (uint8_t)(s_mat.ambient - 1U) : 2U;
+                        }
+                    }
+                    if (has_refl && s_rtx_refl && s_rtx_refl[ro + (uint32_t)bx] != 0U) {
+                        uint8_t r_sh = rcol & 31U;
+                        uint32_t inv_w = 16U - r_weight;
+                        uint8_t mix_sh = (uint8_t)(((uint32_t)base_sh * inv_w + (uint32_t)r_sh * r_weight) >> 4);
+                        if (mix_sh < 3U) mix_sh = 3U;
+                        if (mix_sh > 31U) mix_sh = 31U;
+                        /* Adopt reflected ramp when reflection is strong enough, else soft brightness tint */
+                        uint8_t out_ramp = (r_weight >= 5U) ? (rcol & 0xE0U) : (c & 0xE0U);
+                        fb[ro + (uint32_t)bx] = (uint8_t)(out_ramp | mix_sh);
+                    } else if (in_sh) {
+                        fb[ro + (uint32_t)bx] = (uint8_t)((c & 0xE0U) | base_sh);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* --- Export Table & PAK1 Entry Point --- */
+
+static const SwRendPakApi s_swrend_api = {
+    SWREND_ABI_VER,
+    sw_init,
+    sw_shutdown,
+    sw_init_palette,
+    sw_begin_frame,
+    sw_end_frame,
+    sw_get_stats,
+    sw_set_mode,
+    sw_set_flags,
+    sw_set_light,
+    sw_set_texture,
+    sw_set_model,
+    sw_set_view,
+    sw_set_fov,
+    sw_fx_sin,
+    sw_fx_cos,
+    sw_fx_mul,
+    sw_fx_div,
+    sw_mat4_identity,
+    sw_mat4_mul,
+    sw_mat4_translate,
+    sw_mat4_scale,
+    sw_mat4_rot_xyz,
+    sw_draw_mesh,
+    sw_blit_sprite,
+    sw_raytrace_frame,
+    sw_flush,
+    sw_get_info,
+    sw_set_viewport,
+    sw_set_proj,
+    sw_set_material,
+    sw_mat4_perspective,
+    sw_mat4_lookat,
+    sw_clear_depth,
+    sw_draw_line3d,
+    sw_set_rtx_params,
+    sw_set_render_scale,
+    sw_set_rtx_refl
+};
+
+const void *pak_init(const BF64PakRegistry *reg) {
+    if (!reg || reg->magic != BF64_PAK_REG_MAGIC) return NULL;
+    s_gfx  = (const Vga256PakApi *)reg->get("vga256.pak");
+    s_v12  = (const Vga12PakApi *)reg->get("vga12.pak");
+    s_heap = (const KHeapPakApi *)reg->get("kheap.pak");
+    s_ms   = (const MemStrPakApi *)reg->get("memstr.pak");
+    if ((!s_gfx && !s_v12) || !s_heap || !s_ms) return NULL;
+    return &s_swrend_api;
+}
+
+#ifndef BF64_HOST_TEST
+__attribute__((section(".header"), used))
+const PakBinHeader g_pak_header = {
+    BF64_PAK_REG_MAGIC,
+    BF64_PAK_ABI_VER,
+    "swrend.pak",
+    0, /* 0 = kalloc + R_386_32 relocatable */
+    0, /* image_size patched by build_img.py patch-pak */
+    0, /* bss_size */
+    0, /* init_off */
+    0, /* reloc_off */
+    0  /* reloc_count */
+};
+#endif

@@ -1,4 +1,4 @@
-#include "../sys_abi.h"
+#include "../../sys_abi.h"
 
 /* =========================================================================
  * BF64 Atlas - Built-in Text Editor (EDIT.SYS)

@@ -4,7 +4,7 @@
 #include <assert.h>
 
 #define BF64_HOST_TEST 1
-#include "apps/basic_sys.c"
+#include "apps/basic/basic_sys.c"
 
 /* --- Mock Host & PAK Environment --- */
 static char     g_out[4096];
@@ -306,13 +306,97 @@ static void h_gfx_text(int x, int y, const char *txt, uint8_t col) {
 }
 static uint8_t *h_gfx_backbuf(void) { return g_host_vga_bb; }
 
+static uint8_t  g_host_v12_bb[VGA12_W * VGA12_H];
+static bool     g_host_v12_on = false;
+static uint32_t g_host_v12_flips = 0;
+
+static bool h_v12_enter(void) { g_host_v12_on = true; memset(g_host_v12_bb, 0, sizeof(g_host_v12_bb)); return true; }
+static void h_v12_leave(void) { g_host_v12_on = false; }
+static bool h_v12_active(void) { return g_host_v12_on; }
+static void h_v12_clear(uint8_t col) { memset(g_host_v12_bb, col & 0x0FU, sizeof(g_host_v12_bb)); }
+static void h_v12_flip(void) { g_host_v12_flips++; }
+static void h_v12_putpx(int x, int y, uint8_t col) {
+    if (x < 0 || x >= VGA12_W || y < 0 || y >= VGA12_H) return;
+    g_host_v12_bb[y * VGA12_W + x] = col & 0x0FU;
+}
+static uint8_t h_v12_getpx(int x, int y) {
+    if (x < 0 || x >= VGA12_W || y < 0 || y >= VGA12_H) return 0U;
+    return g_host_v12_bb[y * VGA12_W + x];
+}
+static void h_v12_hline(int x, int y, int w, uint8_t col) {
+    for (int i = 0; i < w; i++) h_v12_putpx(x + i, y, col);
+}
+static void h_v12_fill_rect(int x, int y, int w, int h, uint8_t col) {
+    for (int dy = 0; dy < h; dy++) h_v12_hline(x, y + dy, w, col);
+}
+static const uint8_t *h_v12_font(void) { return NULL; }
+static void h_v12_line(int x0, int y0, int x1, int y1, uint8_t col) {
+    int dx = abs(x1 - x0), dy = abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
+    for (;;) {
+        h_v12_putpx(x0, y0, col);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = err * 2;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx)  { err += dx; y0 += sy; }
+    }
+}
+static void h_v12_box(int x0, int y0, int x1, int y1, uint8_t col, bool filled) {
+    if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
+    if (filled) { h_v12_fill_rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, col); return; }
+    h_v12_hline(x0, y0, x1 - x0 + 1, col); h_v12_hline(x0, y1, x1 - x0 + 1, col);
+    for (int y = y0; y <= y1; y++) { h_v12_putpx(x0, y, col); h_v12_putpx(x1, y, col); }
+}
+static void h_v12_circle(int cx, int cy, int r, uint8_t col) {
+    int x = r, y = 0, err = 1 - x;
+    while (x >= y) {
+        h_v12_putpx(cx + x, cy + y, col); h_v12_putpx(cx + y, cy + x, col);
+        h_v12_putpx(cx - y, cy + x, col); h_v12_putpx(cx - x, cy + y, col);
+        h_v12_putpx(cx - x, cy - y, col); h_v12_putpx(cx - y, cy - x, col);
+        h_v12_putpx(cx + y, cy - x, col); h_v12_putpx(cx + x, cy - y, col);
+        y++; if (err < 0) err += 2 * y + 1; else { x--; err += 2 * (y - x) + 1; }
+    }
+}
+static void h_v12_paint(int sx, int sy, uint8_t fc, uint8_t bc) { (void)sx; (void)sy; (void)fc; (void)bc; }
+static void h_v12_text(int x, int y, const char *txt, uint8_t col) {
+    while (*txt) { if (*txt++ > ' ') h_v12_putpx(x + 2, y + 4, col); x += 8; }
+}
+static void h_v12_set_pal(uint8_t idx, uint8_t r, uint8_t g, uint8_t b) { (void)idx; (void)r; (void)g; (void)b; }
+
+static uint8_t  g_host_audio_dev = AUDIO_DEV_AC97;
+static uint8_t  g_host_audio_vol = 12U;
+static uint32_t g_host_audio_tones = 0;
+static uint32_t g_host_audio_last_hz = 0;
+static uint32_t g_host_audio_last_ms = 0;
+
+static uint8_t     h_audio_dev(void) { return g_host_audio_dev; }
+static const char *h_audio_name(void) { return (g_host_audio_dev == AUDIO_DEV_AC97) ? "Intel ICH AC'97" : "Sound Blaster 16"; }
+static void        h_audio_set_vol(uint8_t v) { g_host_audio_vol = v; }
+static uint8_t     h_audio_get_vol(void) { return g_host_audio_vol; }
+static bool        h_audio_pcm(const uint8_t *pcm8, uint32_t len, uint32_t rate_hz) {
+    (void)pcm8; (void)len; (void)rate_hz; return true;
+}
+static bool        h_audio_tone(uint32_t hz, uint32_t ms) {
+    g_host_audio_tones++; g_host_audio_last_hz = hz; g_host_audio_last_ms = ms; return true;
+}
+static void        h_audio_stop(void) {}
+static bool        h_audio_is_playing(void) { return false; }
+
 static const VgaPakApi g_vga = { 1, h_noop_cur, h_noop_cset, h_noop_fill, h_noop_box, h_print_at, h_print_center, h_putc, h_puts };
 static const Vga256PakApi g_vga256 = {
     1, h_gfx_enter, h_gfx_leave, h_gfx_active, h_gfx_set_db, h_gfx_clear, h_gfx_flip,
     h_gfx_putpx, h_gfx_getpx, h_gfx_line, h_gfx_box, h_gfx_circle, h_gfx_paint,
     h_gfx_text, h_gfx_set_pal, h_gfx_reset_pal, h_gfx_rgb, h_gfx_backbuf
 };
-static const KbdPakApi g_kbd = { 1, h_getkey, h_check_esc, h_flush };
+static const Vga12PakApi g_vga12 = {
+    1, h_v12_enter, h_v12_leave, h_v12_active, h_v12_clear, h_v12_flip,
+    h_v12_putpx, h_v12_hline, h_v12_fill_rect, h_v12_font,
+    h_v12_getpx, h_v12_line, h_v12_box, h_v12_circle, h_v12_paint, h_v12_text, h_v12_set_pal, NULL
+};
+static const AudioPakApi g_audio = {
+    1, h_audio_dev, h_audio_name, h_audio_set_vol, h_audio_get_vol, h_audio_pcm, h_audio_tone, h_audio_stop, h_audio_is_playing
+};
+static const KbdPakApi g_kbd = { 1, h_getkey, h_check_esc, h_flush, NULL };
 static const MemStrPakApi g_ms = { 1, h_memset, h_memcpy, h_memcmp, h_strlen, h_toupper, h_strcasecmp, h_u32_to_str, h_skip, h_sb_c, h_sb_a, h_sb_u };
 static const KHeapPakApi g_heap = { 1, h_alloc, h_zalloc, h_free, h_free_owner, h_stats, h_obytes, h_realloc };
 static const TuiPakApi g_tui = {
@@ -324,6 +408,8 @@ static const TuiPakApi g_tui = {
 static const void *h_pak_get(const char *name) {
     if (strcmp(name, "vga.pak") == 0) return &g_vga;
     if (strcmp(name, "vga256.pak") == 0) return &g_vga256;
+    if (strcmp(name, "vga12.pak") == 0) return &g_vga12;
+    if (strcmp(name, "audio.pak") == 0) return &g_audio;
     if (strcmp(name, "kbd.pak") == 0) return &g_kbd;
     if (strcmp(name, "memstr.pak") == 0) return &g_ms;
     if (strcmp(name, "kheap.pak") == 0) return &g_heap;
@@ -1061,6 +1147,106 @@ int main(void) {
         assert(s_last_arena_reserved >= 300U * 1024U);
 
         g_mock_heap_total = g_mock_heap_free = g_mock_heap_largest = 0U;
+    }
+
+    /* Regression: BUG-001..BUG-006 (SOUND/PLAY state + IDE CR-only, >512B line, NUL sanitization) */
+    {
+        char err[128];
+        /* SOUND 32767 silence & PLAY persistent state + MN/ML/MS */
+        const char *snd = "SOUND 32767, 1\nPLAY \"O5 T180 L8 MS C\"\nPLAY \"D ML E MN F\"\nPRINT \"SND_OK\"\n";
+        reset_out();
+        assert(bas_run_source(snd, (uint32_t)strlen(snd), NULL, false, err));
+        assert(strcmp(g_out, "SND_OK\n") == 0);
+
+        /* IDE loader: CR-only (\r), >512-byte line (700 chars), and embedded NUL byte */
+        uint8_t weird[800];
+        uint32_t wp = 0U;
+        weird[wp++] = '1'; weird[wp++] = '0'; weird[wp++] = ' ';
+        weird[wp++] = 'A'; weird[wp++] = '\0'; weird[wp++] = 'B';
+        weird[wp++] = '\r'; /* CR-only line break */
+        for (int i = 0; i < 700; i++) weird[wp++] = 'X';
+        weird[wp++] = '\r'; weird[wp++] = '\n';
+        weird[wp++] = 'E'; weird[wp++] = 'N'; weird[wp++] = 'D';
+        assert(h_fs_write("WEIRD.BAS", weird, wp) == BF64_OK);
+
+        BasEditor ed;
+        memset(&ed, 0, sizeof(ed));
+        bed_clear(&ed);
+        assert(bed_load_file(&ed, "WEIRD.BAS"));
+        assert(ed.line_cnt == 3U);
+        assert(strcmp(ed.lines[0], "10 A B") == 0); /* NUL sanitized to space */
+        assert(strlen(ed.lines[1]) == 700U);        /* >512 bytes preserved without truncation */
+        assert(strcmp(ed.lines[2], "END") == 0);
+        bed_free(&ed);
+    }
+
+    /* Official 640x480 (VGA Mode 12h) & SB16/AC'97 audio.pak routing tests */
+    {
+        char err[128];
+        g_host_v12_flips = 0U;
+        const char *v12_prog =
+            "SCREEN 12\n"
+            "W = _WIDTH\n"
+            "H = _HEIGHT\n"
+            "PSET (600, 450), 14\n"
+            "LINE (500, 400)-(620, 460), 12, BF\n"
+            "PSET (600, 450), 14\n"
+            "CIRCLE (320, 240), 50, 10\n"
+            "LOCATE 28, 70\n"
+            "PRINT \"HI\"\n"
+            "P1 = POINT(600, 450)\n"
+            "P2 = POINT(550, 430)\n"
+            "SCREEN 0\n"
+            "PRINT W; \",\"; H; \",\"; P1; \",\"; P2\n";
+        reset_out();
+        assert(bas_run_source(v12_prog, (uint32_t)strlen(v12_prog), NULL, false, err));
+        assert(strcmp(g_out, "640,480,14,12\n") == 0);
+        assert(g_host_v12_flips > 0U);
+        assert(!g_host_v12_on);
+
+        /* _NEWIMAGE(640, 480, 12) enters native 640x480 Mode 12h */
+        const char *ni_prog =
+            "SCREEN _NEWIMAGE(640, 480, 12)\n"
+            "PSET (639, 479), 9\n"
+            "C = POINT(639, 479)\n"
+            "_DISPLAY\n"
+            "SCREEN 0\n"
+            "PRINT C\n";
+        reset_out();
+        assert(bas_run_source(ni_prog, (uint32_t)strlen(ni_prog), NULL, false, err));
+        assert(strcmp(g_out, "9\n") == 0);
+
+        /* BEEP / SOUND / PLAY route through audio.pak when SB16 or AC'97 is present */
+        g_host_audio_dev = AUDIO_DEV_AC97;
+        g_host_audio_tones = 0U;
+        g_host_audio_last_hz = 0U;
+        const char *au_prog =
+            "BEEP\n"
+            "SOUND 440, 2\n"
+            "PLAY \"O4 L4 C D\"\n";
+        reset_out();
+        assert(bas_run_source(au_prog, (uint32_t)strlen(au_prog), NULL, false, err));
+        assert(g_host_audio_tones == 4U); /* BEEP + SOUND + C + D */
+        assert(g_host_audio_last_hz == 294U); /* D4 = 294 Hz */
+
+        /* Also verify SB16 device_type + _SNDDEV$ / _SNDTYPE / _SNDVOL / _SNDSTOP + VGA12 PEEK/POKE */
+        g_host_audio_dev = AUDIO_DEV_SB16;
+        g_host_audio_tones = 0U;
+        const char *sb_prog =
+            "_SNDVOL 9\n"
+            "SOUND 880, 1\n"
+            "_SNDSTOP\n"
+            "SCREEN 12\n"
+            "DEF SEG = &HA000\n"
+            "POKE 640 * 450 + 600, 11\n"
+            "PV = PEEK(640 * 450 + 600)\n"
+            "SCREEN 0\n"
+            "PRINT _SNDTYPE; \",\"; _SNDVOL; \",\"; _SNDDEV$; \",\"; PV\n";
+        reset_out();
+        assert(bas_run_source(sb_prog, (uint32_t)strlen(sb_prog), NULL, false, err));
+        assert(g_host_audio_tones == 1U);
+        assert(g_host_audio_last_hz == 880U);
+        assert(strcmp(g_out, "1,9,Sound Blaster 16,11\n") == 0);
     }
 
     assert(g_alloc_live == 0);
