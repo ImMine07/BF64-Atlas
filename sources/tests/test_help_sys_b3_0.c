@@ -4,7 +4,7 @@
 #include <assert.h>
 
 #define BF64_HOST_TEST 1
-#include "apps/help_sys.c"
+#include "apps/help/help_sys.c"
 
 /* --- Mock Host & VGA Mode 12h Environment --- */
 static uint8_t  g_fb[VGA12_W * VGA12_H];
@@ -110,8 +110,8 @@ static int h_fs_read(const char *path, uint8_t *out, uint32_t max, uint32_t *got
 }
 
 static const VgaPakApi    g_vga  = { 1, h_noop_cur, h_noop_cset, h_noop_fill, h_noop_box, h_print_at, h_print_center, h_putc, h_puts };
-static const Vga12PakApi  g_v12  = { 1, h_v12_enter, h_v12_leave, h_v12_active, h_v12_clear, h_v12_flip, h_v12_putpx, h_v12_hline, h_v12_fill_rect, h_v12_font };
-static const KbdPakApi    g_kbd  = { 1, h_getkey, h_check_esc, h_flush };
+static const Vga12PakApi  g_v12  = { 1, h_v12_enter, h_v12_leave, h_v12_active, h_v12_clear, h_v12_flip, h_v12_putpx, h_v12_hline, h_v12_fill_rect, h_v12_font, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+static const KbdPakApi    g_kbd  = { 1, h_getkey, h_check_esc, h_flush, NULL };
 static const MemStrPakApi g_ms   = { 1, h_memset, h_memcpy, h_memcmp, h_strlen, h_toupper, h_strcasecmp, h_u32_to_str, h_skip, h_sb_c, h_sb_a, h_sb_u };
 static const KHeapPakApi  g_heap = { 1, h_alloc, h_zalloc, h_free, h_free_owner, h_stats, h_obytes, h_realloc };
 

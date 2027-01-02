@@ -74,7 +74,7 @@ static bool h_tui_confirm(const char *a, const char *b, const char *c, const cha
 }
 
 static const VgaPakApi g_vga = { 1, h_noop_cur, h_noop_cset, h_noop_fill, h_noop_box, h_noop_pa, h_noop_pc, h_putc, h_puts };
-static const KbdPakApi g_kbd = { 1, h_getkey, h_check_esc, h_flush };
+static const KbdPakApi g_kbd = { 1, h_getkey, h_check_esc, h_flush, NULL };
 static const MemStrPakApi g_ms = { 1, h_memset, h_memcpy, h_memcmp, h_strlen, h_toupper, h_strcasecmp, h_u32_to_str, h_skip, h_sb_c, h_sb_a, h_sb_u };
 static const EndianPakApi g_end = { 1, h_rd16, h_rd32, h_wr16, h_wr32 };
 static void *h_realloc(void *p, uint32_t sz, uint16_t tid) { (void)tid; return realloc(p, sz); }

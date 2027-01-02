@@ -170,7 +170,7 @@ static void trigger_fake_exc(void *a) {
 }
 
 static void load_floppy_img(void) {
-    FILE *f = fopen("bf64_pm32.img", "rb");
+    FILE *f = fopen("images/bf64_pm32.img", "rb");
     assert(f != NULL);
     size_t n = fread(g_flp, 1, sizeof(g_flp), f);
     fclose(f);

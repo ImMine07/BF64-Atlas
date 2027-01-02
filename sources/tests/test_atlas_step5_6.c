@@ -200,7 +200,7 @@ static void dummy_task(void *arg) { (void)arg; }
 
 /* Load real built bf64_pm32.img into simulated floppy A: */
 static void load_floppy_img(void) {
-    FILE *f = fopen("bf64_pm32.img", "rb");
+    FILE *f = fopen("images/bf64_pm32.img", "rb");
     assert(f != NULL);
     size_t n = fread(g_flp, 1, sizeof(g_flp), f);
     fclose(f);
@@ -212,7 +212,7 @@ static void run_stage2_extract(void) {
     uint8_t *pkg = NULL;
     uint32_t psz = 0;
     uint16_t pcnt = 0;
-    assert(fs_pkg_load_from_c(&pkg, &psz, &pcnt) && pcnt == 16U);
+    assert(fs_pkg_load_from_c(&pkg, &psz, &pcnt) && pcnt == 17U);
     for (uint16_t pi = 0; pi < pcnt; pi++) {
         char fn[32];
         bool skp = false;
@@ -694,7 +694,7 @@ int main(void) {
         uint8_t *upkg = NULL;
         uint32_t upsz = 0U;
         uint16_t upcnt = 0U;
-        assert(fs_pkg_load_from_c(&upkg, &upsz, &upcnt) && upcnt == 16U);
+        assert(fs_pkg_load_from_c(&upkg, &upsz, &upcnt) && upcnt == 17U);
         for (uint16_t pi = 0; pi < upcnt; pi++) {
             char fn[32];
             bool skp = false;
