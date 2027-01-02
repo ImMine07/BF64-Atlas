@@ -1,6 +1,6 @@
 # BF64 Atlas 운영체제 기술 명세서 (Technical Specification)
 
-- **대상 시스템**: BF64 Atlas (`Build 2026.00107`)
+- **대상 시스템**: BF64 Atlas (`Build 2027.00023`)
 - **아키텍처**: IA-32 (x86 32-bit Flat Protected Mode, Ring 0 + x87 FPU)
 - **소스 경로**: `sources/`
 
@@ -10,12 +10,12 @@
 
 **BF64 Atlas**는 32비트 플랫 보호 모드 기반의 모듈형 독립 운영체제로, 다음 핵심 서브시스템을 통합 제공합니다.
 
-1. **고메모리 커널 로더 & 3계층 모듈 아키텍처 (`SYS1` ABI v2 / `ATLS[0..16]`)**: 4섹터 Unreal Mode `Stage 2` 로더로 `C:\SYSTEM\KERNEL.SYS`를 확장 RAM `0x00100000+`(최대 14 MB)에 동적 적재합니다. 커널은 `OS.SYS (TID 1)`를 기동하고, `OS.SYS`가 `TERMINAL.SYS (TERM#1..#4)`와 `C:\TOOL\*.SYS` 시스템 응용 프로그램 11종을 중계(`OsServiceApi`)합니다.
+1. **고메모리 커널 로더 & 3계층 모듈 아키텍처 (`SYS1` ABI v2 / `ATLS` + `PKG1`)**: 4섹터 Unreal Mode `Stage 2` 로더로 `C:\SYSTEM\KERNEL.SYS`를 확장 RAM `0x00100000+`(최대 14 MB)에 동적 적재합니다. 커널은 `OS.SYS (TID 1)`를 기동하고, `OS.SYS`가 `TERMINAL.SYS (TERM#1..#4)`와 `C:\TOOL\*.SYS` 시스템 응용 프로그램 11종을 중계(`OsServiceApi`)합니다.
 2. **E820 확장 RAM 동적 힙 (`kheap`) & `R_386_32` 재배치 로더**: `INT 15h E820` 기반 최대 ~3.5 GB 가용 RAM 동적 힙(`kalloc`/`kzalloc`/`krealloc`/`kfree_by_owner`, 15–16 MB ISA 홀 및 PCI MMIO 홀 보호)과 `SYS1`/`BF64APP1`/`PAK1` 다중 인스턴스 동시 실행을 지원합니다.
 3. **250 Hz PIT + `6:4:1` Stride 공정 스케줄러 · 유휴 `HLT` 절전 · OS Watchdog · `BG_CACHE`**: `4 ms` 균일 타임슬라이스, 정수 Stride(`SCHED_STRIDE_SCALE = 1200`), 대기 태스크 `TASK_WAIT` 슬립 및 이벤트 기상, 5초 무응답 감지 대화상자, 비동기 디렉터리 선행 캐싱/쓰기/플러시 워커(`BG_CACHE`)를 제공합니다.
-4. **3단계 권한(`KERN > SYS > USR`), `IN-USE` 보호, `RO`/`RW` 볼륨 & BFFS v1**: 계층형 디렉터리, 영구 `PATH`, `C:\SYSTEM\APPS.DB`, FNV-1a 선택적 복구, `HW-RO`/`SW-RO`(`VOL`), 비정상 종료 상태 영속 기록(`0x70`)을 지원합니다.
-5. **VGA 그래픽 드라이버 (`vga256.pak` · `vga12.pak`) & PS/2 마우스 (`IRQ 12` · `mouse.pak`)**: Real-Mode BIOS `INT 10h` 기반 Mode 13h(`320×200×256`), 16-스캔라인 밴드 더티 블릿 Mode 12h(`640×480×16`), 3바이트/IntelliMouse 4바이트 휠 PS/2 마우스 드라이버를 포함합니다.
-6. **통합 런타임 및 뷰어**: `BASIC.SYS`(QBasic 1.1 + C64 v2 바이트코드 VM + `.BSC` v6), `BF.SYS`(3-Pass IR + `.BFC`), `HTML.SYS`(UTF-8 HTML 뷰어), `HELP.SYS` + `ATLAS.HLP`(`BHP1` v1 20챕터 공식 매뉴얼).
+4. **3단계 권한(`KERN > SYS > USR`), `IN-USE` 보호, `RO`/`RW` 볼륨, `RAMDISK (AR:–ZR:)` & BFFS v1**: 계층형 디렉터리, 영구 `PATH`, `C:\SYSTEM\APPS.DB`, FNV-1a 선택적 복구, `HW-RO`/`SW-RO`(`VOL`), 비정상 종료 상태 영속 기록(`0x70`)을 지원합니다.
+5. **오디오 드라이버 (`audio.pak`), 공식 640×480 VGA (`vga12.pak`), 320×200 VGA (`vga256.pak`) & PS/2 마우스 (`IRQ 12`)**: Intel ICH AC'97(PCI) + Sound Blaster 16(ISA) 커널 오디오 드라이버, Real-Mode BIOS `INT 10h` 기반 Mode 13h/12h 그래픽 드라이버(`blit_linear` 포함), IntelliMouse 4바이트 휠 PS/2 마우스 드라이버를 포함합니다.
+6. **현대적 3D 소프트웨어 렌더러 (`SWREND.PAK` ABI v7) & 통합 런타임**: 16.16 고정소수점 MVP+Viewport+동적 렌더 스케일+순수 메시 이진 BVH 하이브리드 RTX 엔진(`set_rtx_refl` 반사광 감쇠 제어), `BASIC.SYS`(QBasic 1.1 + 640×480 Mode 12h + `audio.pak` 연동 + `.BSC` v6), `BF.SYS`(3-Pass IR + `.BFC`), `HTML.SYS`, `HELP.SYS` + `ATLAS.HLP`(`BHP1` 20챕터).
 
 ---
 
@@ -34,16 +34,16 @@
                                          |
                                          v
                          [Kernel Entry: entry.S @ 0x00100000]
-                           - .rodata.bf64_ver: "BFVR" v3.0 Build 2026.00107
+                           - .rodata.bf64_ver: "BFVR" v3.0 Build 2027.00023
                            - .bss 0 초기화 (__bss_start..__bss_end)
                            - kernel_main(BootInfo *) 호출
                                          |
                                          v
                          [Kernel Main: kernel.c]
                            1. x87 FPU 활성화, idt_init(), kheap_init_from_bootinfo()
-                           2. sched_init(), kbd_flush(), mouse_init(), ata_init()
-                           3. fs_inuse_init(), pak_registry_init() (정적 .pak 12종)
-                           4. [Protected Mode Check] -> Floppy: SETUP.SYS / HDD: OS.SYS
+                           2. sched_init(), kbd_flush(), mouse_init(), audio_init(), ata_init()
+                           3. fs_inuse_init(), pak_registry_init() (정적 .pak 13종)
+                           4. VGA 640x480 부팅 스크린 + POST -> Floppy: SETUP.SYS / HDD: SETUP2.SYS or OS.SYS
 ```
 
 ### `Bf64VerStamp` (`.rodata.bf64_ver`, 16 B)
@@ -51,8 +51,8 @@
 | :---: | :---: | :--- | :--- |
 | `+0x00` | 4 B | `magic` | `"BFVR"` (`0x52564642`) |
 | `+0x04` | 2 B | `major` / `minor` | 주 버전 / 부 버전 (`3` / `0`) |
-| `+0x08` | 2 B | `build_year` | 빌드 연도 (`2026`) |
-| `+0x0A` | 4 B | `build_seq` | 5자리 빌드 시퀀스 (`2026.00107`) |
+| `+0x08` | 2 B | `build_year` | 빌드 연도 (`2027`) |
+| `+0x0A` | 4 B | `build_seq` | 5자리 빌드 시퀀스 (`2027.00023`, `all`/`rebuild` 시 자동 증가) |
 
 ### `BootInfo` (`0x00000500`, 20 B)
 | 오프셋 | 크기 | 필드 | 설명 |
@@ -65,13 +65,16 @@
 
 ---
 
-## 3. 32비트 플랫 메모리 맵 & `ATLS` 페이로드
+## 3. 32비트 플랫 메모리 맵 & `ATLS` / `PKG1` 페이로드
 
-- **고메모리 커널**: `0x00100000 .. __bss_end` (`kernel.bin` 206 섹터, 상한 `14 MB`).
+- **고메모리 커널**: `0x00100000 .. __bss_end` (`kernel.bin` 251 섹터, 상한 `14 MB`, 32 KB 정렬 오디오 DMA 버퍼 포함).
 - **동적 힙 (`kheap`)**: `align4K(__bss_end)`부터 E820 가용 RAM 끝까지 (15–16 MB ISA 홀 및 PCI MMIO 영역 자동 회피).
 - **고정 저메모리 슬롯**: `OS.SYS` (`0x0003C000`, 16 KB), `TERMINAL.SYS` (`0x00040000`, 48 KB), `BF.SYS` (`0x0004C000`, 48 KB), 레거시 동적 `PAK` (`0x00058000`, 64 KB), 레거시 `BF64APP` (`0x00068000`, 112 KB).
-- **`ATLS` 디렉터리 (`ATLS_MAX_FILES = 17`, `bf64_pm32.img` LBA 211)**:
-  - `[0]` `/SETUP.SYS`, `[1]` `/SYSTEM/OS.SYS`, `[2]` `/SYSTEM/TERMINAL.SYS`, `[3]` `/TOOL/BF.SYS`, `[4]` `/TOOL/BASIC.SYS`, `[5]` `/TOOL/HTML.SYS`, `[6]` `/TOOL/EDIT.SYS`, `[7]` `/TOOL/FM.SYS`, `[8]` `/TOOL/TASK.SYS`, `[9]` `/TOOL/HELP.SYS`, `[10]` `/TOOL/SETTINGS.SYS`, `[11]` `/TOOL/FORMAT.SYS`, `[12]` `/TOOL/DEFRAG.SYS`, `[13]` `/TOOL/CONVERT.SYS`, `[14]` `/SYSTEM/PAK/EDITSTAT.PAK`, `[15]` `/HTML/GUIDE.HTM`, `[16]` `/SYSTEM/HELP/ATLAS.HLP` (`BHP1` 20챕터 공식 매뉴얼).
+- **`ATLS` 페이로드 (`sources/images/bf64_pm32.img`, LBA 256)**:
+  - `ATLS[0]`: `/SETUP.SYS` (1단계 텍스트 설치)
+  - `ATLS[1]`: `/SYSTEM/SETUP2.SYS` (2단계 VGA GUI 설치·오프라인 업데이트·유지보수)
+  - `ATLS[2]`: `/SYSTEM/BF64ATLAS.PKG` (`PKG1` LZSS 압축 + FNV-1a 검증, **17개 파일**):
+    - `/SYSTEM/OS.SYS`, `/SYSTEM/TERMINAL.SYS`, `/TOOL/BF.SYS`, `/TOOL/BASIC.SYS`, `/TOOL/HTML.SYS`, `/TOOL/EDIT.SYS`, `/TOOL/FM.SYS`, `/TOOL/TASK.SYS`, `/TOOL/HELP.SYS`, `/TOOL/SETTINGS.SYS`, `/TOOL/FORMAT.SYS`, `/TOOL/DEFRAG.SYS`, `/TOOL/CONVERT.SYS`, `/SYSTEM/PAK/EDITSTAT.PAK`, `/SYSTEM/PAK/SWREND.PAK`, `/HTML/GUIDE.HTM`, `/SYSTEM/HELP/ATLAS.HLP` (`BHP1` 20챕터).
 
 ---
 
@@ -92,19 +95,21 @@
 
 ---
 
-## 5. 입력 · 그래픽 · 스토리지 드라이버
+## 5. 오디오 · 입력 · 그래픽 · 스토리지 드라이버
 
+- **오디오 드라이버 (`audio.c`, `audio.pak`)**:
+  - **Intel ICH AC'97 (PCI 우선 감지)**: PCI Bus `0..7` 스캔(Class `0x04`/`0x01`), Bus Master DMA + BDL(32 KB 정렬 버퍼), Primary Codec Ready 대기 및 Warm Reset 폴백, Powerdown 해제, Master/HP/Mono/PCM 언뮤트, VRA 미지원 고정 48 kHz 코덱용 선형 보간 리샘플러, 완료 시 `BUP` 무음 출력.
+  - **Sound Blaster 16 (ISA 자동 폴백)**: 베이스 포트 `0x220`/`0x240`/`0x260` 프로브, DSP v4.xx 네이티브 5비트 믹서(`0x30..0x33`) 및 ISA DMA Ch1(64 KB 경계 안전).
+  - **합성 품질**: 정밀 Bresenham 위상 누산기(고음 피치 오차 0%), AC'97/SB16 양측 3 ms 안티팝 페이드 인/아웃 엔벨로프.
 - **PS/2 키보드 (`kbd.c`)**: 8-슬롯 VT 키 링(`VC_KEY_RING_SIZE = 8`), 키 해제 시 동일 키 큐 제거(`vc_purge_key`), 리피트 상한(`<= 2`), `kbd_flush()` 중 홀드 키 억제(`s_suppress[256]`), `Alt+F1..F4` VT 전환, `Ctrl+Alt+Del`(`0x0199`) 강제 중단.
 - **PS/2 마우스 (`mouse.c`, `isr.S::irq12_stub`, `mouse.pak`)**:
-  - i8042 AUX(`0xA8`) 활성화, IRQ 12(IDT `0x2C`, PIC 마스크 `0xFA`/`0xEF`, Slave `0xA0` + Master `0x20` EOI).
-  - 표준 3바이트 패킷 및 IntelliMouse 시퀀스(`200, 100, 80` → `0xF2` ID `3`/`4`) 기반 4바이트 스크롤 휠 자동 감지.
-  - 동기화 비트(`0x08`) 검증, 오버플로 패킷 폐기, 경계 클램핑(`mouse_set_bounds`), 상승 에지 클릭(`pressed`) 분리, 입력 시 `sched_wake_vt()` 즉시 기상.
+  - i8042 AUX(`0xA8`) 활성화, IRQ 12(IDT `0x2C`, PIC 마스크 `0xFA`/`0xEF`), 표준 3바이트 + IntelliMouse 4바이트 스크롤 휠 자동 감지, 동기화 비트(`0x08`) 검증, 입력 시 `sched_wake_vt()` 즉시 기상.
 - **VGA 드라이버 (`vga.c`)**:
   - 4-VT 80×25 텍스트 모드(`vga.pak`), `rm16_tramp.S` Mode 2 BIOS `INT 10h` 전환.
   - Mode 13h (`320×200×256`, `vga256.pak`): 더블 버퍼, 256색 DAC, 그래픽 프리미티브.
-  - Mode 12h (`640×480×16`, `vga12.pak`): 4-플레인 백버퍼, 16-스캔라인 밴드 인터리브 더티 블릿(`vga12_flip`).
+  - Mode 12h (`640×480×16`, `vga12.pak`): 4-플레인 백버퍼, `getpx`/`line`/`box`/`circle`/`paint`/`draw_text`/`set_pal`, 고속 리니어→플래너 `blit_linear()`, `sched_lock()` 기반 플립(PIT IRQ0 틱 유실 방지).
 - **스토리지 (`ata.c`, `fdc.c`, `fs_bffs.c`)**:
-  - `A:`/`B:` 82077AA FDC(18섹터 트랙 캐시, `ST3 bit 6` `HW-RO` 감지, 미디어 교체 핫플러그), `C:`..`Z:` IDE PIO / SATA AHCI DMA.
+  - `A:`/`B:` 82077AA FDC(ISA DMA Ch2 9 KB 풀트랙 캐시, `ST3 bit 6` `HW-RO` 감지, 미디어 교체 핫플러그), `C:`..`Z:` IDE PIO / SATA AHCI DMA, `AR:`–`ZR:` RAMDISK 미러링.
   - `BG_CACHE` 백그라운드 워커(`fs_bg_prefetch_dir`, `fs_bg_request_flush`, `fs_bg_write_file`, `fs_bg_cache_stats`).
 
 ---
@@ -122,27 +127,38 @@
 
 ---
 
-## 7. 하이브리드 `.pak` 레지스트리 (`0x00000600`)
+## 7. 하이브리드 `.pak` 레지스트리 (`0x00000600`) & `SWREND.PAK` ABI v7
 
+> 각 `.pak`의 전체 구조체 정의와 바로 사용 가능한 C 예제 코드는 [PAK_API.md](PAK_API.md)를 참고하세요.
+
+### 7.1 커널 정적 팩 (13종)
 | 등록 이름 | 플래그 | 주요 제공 API (`pak/pak_abi.h`) |
 | :--- | :--- | :--- |
 | `tui.pak` | `STATIC` | `draw_base`, `draw_dialog`, `draw_menu_row`, `draw_2opt`, `confirm_window`, `notice`, `wait_yn`, 100단계 진행률 바 |
 | `vga.pak` | `STATIC` | `cursor_enable`, `cursor_set`, `fill_rect`, `draw_box`, `print_at`, `print_center`, `shell_putchar/puts` |
-| `vga256.pak` | `STATIC` | Mode 13h `enter`/`leave`/`clear`/`flip`/`putpx`/`line`/`box`/`circle`/`paint`/`draw_text`/`set_pal` |
-| `vga12.pak` | `STATIC` | Mode 12h `enter`/`leave`/`clear`/`flip`/`putpx`/`hline`/`fill_rect`/`font_8x16` |
-| `kbd.pak` | `STATIC` | `getkey`, `check_esc`, `flush` |
+| `vga256.pak` | `STATIC` | Mode 13h `enter`/`leave`/`clear`/`flip`/`putpx`/`line`/`box`/`circle`/`paint`/`draw_text`/`set_pal`/`backbuf` |
+| `vga12.pak` | `STATIC` | Mode 12h `enter`/`leave`/`clear`/`flip`/`putpx`/`getpx`/`hline`/`fill_rect`/`line`/`box`/`circle`/`paint`/`draw_text`/`set_pal`/`blit_linear`/`font_8x16` |
+| `audio.pak` | `STATIC` | `device_type`, `device_name`, `set_volume`, `get_volume`, `play_pcm`, `tone`, `stop`, `is_playing` |
+| `kbd.pak` | `STATIC` | `getkey`, `check_esc`, `flush`, `try_getkey` (비블로킹 키 폴링) |
 | `mouse.pak` | `STATIC` | `is_present`, `set_bounds`, `poll`, `draw_cursor_gfx` |
 | `memstr.pak` | `STATIC` | `memset`, `memcpy`, `memcmp`, `strlen`, `toupper`, `strcasecmp`, `u32_to_str`, `sb_*` |
 | `fs.pak` | `STATIC` | `letter_to_dev_id`, `dev_id_to_letter`, `blk_read`, `read_raw_sector` |
-| `timing.pak` | `STATIC` | `delay_ms` |
+| `timing.pak` | `STATIC` | `delay_ms`, `get_ticks`, `tick_hz` |
 | `endian.pak` | `STATIC` | `rd16`, `rd32`, `wr16`, `wr32` |
 | `bfutil.pak` | `STATIC` | `is_bf_op`, `has_bf_op`, `read_input_char`, `exec_bf` |
 | `kheap.pak` | `STATIC` | `alloc`, `zalloc`, `realloc`, `free`, `free_by_owner`, `stats`, `owner_bytes` |
+
+### 7.2 동적 3D 렌더러 (`C:\SYSTEM\PAK\SWREND.PAK`, ABI v7)
+- **순수 정수 16.16 고정소수점**: x87 FPU 및 libgcc 64비트 나눗셈(`__divdi3`) 미사용, `vga12.pak`(640×480 + 4×4 Bayer 디더링) 및 `vga256.pak`(320×200) 자동 타겟 감지.
+- **표준 MVP + Viewport 파이프라인**: `mat4_perspective()`, `mat4_lookat()`, `set_proj()`, `set_viewport()`, `get_info()`, `clear_depth()`, `draw_line3d()`.
+- **셰이딩 & 머티리얼 & 동적 해상도**: 16픽셀 분할 원근 보정 텍스처(`SWREND_FLAG_PERSP`), Blinn-Phong 스페큘러 + `SwMaterial`(`SWREND_FLAG_SPECULAR`), 독립 깊이 쓰기 마스크(`SWREND_FLAG_ZWRITE`), 디더링 토글(`SWREND_FLAG_DITHER`), 동적 3D 렌더 해상도 스케일링(`set_render_scale(1|2|4)`).
+- **순수 메시 기반 이진 BVH 하이브리드 RTX (`SWREND_FLAG_RTX`, `set_rtx_params()`, `set_rtx_refl()`)**: 합성 배경·바닥 없이 `draw_mesh()` 삼각형(최대 2,560개)만으로 이진 BVH(최대 160노드)와 `1/z` 원근 정확 Z-버퍼·255슬롯 무양자화 법선 팔레트를 구축해 월드 고정 그림자 및 프로그램 제어 반사광 감쇠(`SwRtxReflParams`) 1-바운스 거울 반사를 수행.
 
 ---
 
 ## 8. 빌드 및 검증 기준
 
 - **명령**: `make -C sources rebuild && make -C sources verify && make -C sources check && make -C sources test`
+- **디스크 이미지 검증 (`verify`)**: 5종 이미지(`images/bf64_pm32.img`, `apps/bf64_edit.img`, `apps/bf64_panic.img`, `apps/bf64_3d.img`, `apps/bf64_snd.img`) 전수 무결성 검증.
 - **정적 분석 (`check`)**: `-Wall -Wextra -Wundef -Wshadow -Wstrict-prototypes -Wlogical-op -Wduplicated-cond -Wduplicated-branches -Wnull-dereference` 무경고 통과.
-- **회귀 검증 (`test`)**: 커널·스케줄러·마우스·파일 시스템·`SETUP`·`BF`·`BASIC`·`HTML`·`HELP` 전 스위트 통과 및 메모리 누수 0 B 보장.
+- **회귀 검증 (`test`)**: 9개 호스트 단위 테스트 스위트(커널/스케줄러/마우스/RAMDISK, 디버그 회귀, `BF`, `BASIC`, `HTML`, `HELP`, `SWREND` ABI v7, `AUDIO`, `SETUP`) 전원 통과 및 메모리 누수 0 B 보장.

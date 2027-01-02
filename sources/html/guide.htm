@@ -30,13 +30,13 @@
       <td>Layer 0</td>
       <td><code>KERNEL.SYS</code></td>
       <td><b>KERN</b></td>
-      <td>Drivers, E820 kheap, IDT, BFFS, VGA</td>
+      <td>E820 kheap, 250 Hz Stride, AC'97/SB16 Audio, Mouse, BFFS, VGA 12h/13h</td>
     </tr>
     <tr>
       <td>Layer 1</td>
       <td><code>OS.SYS</code></td>
       <td><b>SYS</b></td>
-      <td>VT manager, VOL RO/RW, power &amp; launcher</td>
+      <td>VT manager, VOL RO/RW, RAMDISK, power &amp; launcher</td>
     </tr>
     <tr>
       <td>Layer 2</td>
@@ -48,7 +48,7 @@
       <td>Layer 3</td>
       <td><code>C:\TOOL\*.SYS</code></td>
       <td><b>USR</b></td>
-      <td>Relocatable apps (HTML, BASIC, FM, EDIT...)</td>
+      <td>Relocatable apps (HTML, BASIC, FM, EDIT...) &amp; <code>SWREND.PAK</code></td>
     </tr>
   </table>
 
@@ -56,8 +56,8 @@
   <h2>2. Built-in Tools &amp; Shortcuts</h2>
   <h3>Essential Commands</h3>
   <ul>
-    <li><b>HTML [FILE.HTM]</b> &rarr; Open any UTF-8 <code>.HTM</code> file (or run <code>HTML</code> alone for <code>@demo</code>).</li>
-    <li><b>BASIC [FILE.BAS]</b> &rarr; QBasic 1.1 + C64 BASIC v2 IDE &amp; bytecode VM with Mode 13h graphics.</li>
+    <li><b>HTML [FILE.HTM]</b> &rarr; Open any UTF-8 <code>.HTM</code> file in 640&times;480 Mode 12h (or run <code>HTML</code> alone for <code>@demo</code>).</li>
+    <li><b>BASIC [FILE.BAS]</b> &rarr; QBasic 1.1 + C64 BASIC v2 IDE &amp; bytecode VM with <b>640&times;480 Mode 12h / 320&times;200 Mode 13h</b> graphics and <b>AC'97 / SB16</b> audio.</li>
     <li><b>FM [PATH]</b> &rarr; Full-screen file manager with <i>Open with...</i> (<code>APPS.DB</code>).</li>
     <li><b>TASK</b> &rarr; Live CPU% &amp; RAM monitor (<code>TASK LIST</code> for CLI output).</li>
     <li><b>EDIT [FILE]</b> &rarr; Unlimited-line text editor with <i>Save As...</i> support.</li>
@@ -65,19 +65,20 @@
 
   <h4>Navigation Tips in HTML.SYS</h4>
   <ol>
-    <li>Use <b>Up / Down</b> or <b>PgUp / PgDn</b> to scroll smoothly.</li>
-    <li>Press <b>Tab</b> to cycle hyperlinks and <b>Enter</b> to follow a link.</li>
+    <li>Use <b>Up / Down</b>, <b>PgUp / PgDn</b>, or the <b>Mouse Wheel</b> to scroll smoothly.</li>
+    <li>Press <b>Tab</b> to cycle hyperlinks and <b>Enter</b> (or <b>Left-Click</b>) to follow a link.</li>
     <li>Press <b>Backspace</b> to go back, <b>F3</b> to open another file, <b>F1</b> for document info, and <b>ESC</b> to exit.</li>
   </ol>
 
   <a name="basic"></a>
   <h2>3. Sample Code &amp; UTF-8 Symbols</h2>
-  <h5>QBasic 1.1 Example (Mode 13h)</h5>
-  <pre>SCREEN 13
-FOR i = 0 TO 319 STEP 4
-    LINE (160, 100)-(i, 0), (i / 4) MOD 16
+  <h5>QBasic 1.1 Example (Official 640&times;480 Mode 12h + Audio)</h5>
+  <pre>SCREEN 12
+FOR i = 0 TO 639 STEP 8
+    LINE (320, 240)-(i, 0), (i / 8) MOD 16
 NEXT i
-LOCATE 2, 2: PRINT "BF64 Atlas!"</pre>
+LOCATE 2, 2: PRINT "BF64 Atlas 640x480! Audio: "; _SNDDEV$
+SOUND 440, 4</pre>
 
   <h6>UTF-8 &amp; Entity Reference</h6>
   <p>Arrows: &larr; &uarr; &rarr; &darr; &bull; Math: &plusmn; &times; &divide; &le; &ge; &ne; &bull; Quotes: &ldquo;double&rdquo; &amp; &lsquo;single&rsquo; &bull; Marks: &copy; &reg; &trade;</p>

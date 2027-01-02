@@ -1,14 +1,14 @@
 # BF64 Atlas — `BASIC.SYS` 기술문서
 
-> **대상 시스템**: BF64 Atlas (`Build 2026.00107`)  
-> **모듈 경로**: `C:\TOOL\BASIC.SYS` ([`sources/apps/basic_sys.c`](../sources/apps/basic_sys.c) + `sources/basic/{bas_internal.h, bas_lex.c, bas_comp.c, bas_gfx.c, bas_io.c, bas_vm.c, bas_ide.c}`)  
-> **바이너리 규격**: `SYS1` 재배치 가능(`R_386_32`), 크기 `98,992 B` (`+32 B bss`, 한도 `0x1C000` = `114,688 B`)
+> **대상 시스템**: BF64 Atlas (`Build 2027.00023`)  
+> **모듈 경로**: `C:\TOOL\BASIC.SYS` ([`sources/apps/basic/basic_sys.c`](../sources/apps/basic/basic_sys.c) + `sources/basic/{bas_internal.h, bas_lex.c, bas_comp.c, bas_gfx.c, bas_io.c, bas_vm.c, bas_ide.c}`)  
+> **바이너리 규격**: `SYS1` 재배치 가능(`R_386_32`), 동적 `kheap` 적재
 
 ---
 
 ## 1. 개요 및 전체 아키텍처
 
-`BASIC.SYS` v2는 BF64 Atlas 32비트 보호 모드(`PM32`) 커널 위에서 동작하는 **QBasic 1.1 전용 스택 기반 바이트코드 VM + 풀스크린 TUI IDE**입니다. 코어는 순수 QBasic 1.1 바이트코드 컴파일러·VM으로 설계되었으며, **QB64 그래픽 확장**과 **C64 BASIC v2 호환 레이어**를 깔끔하게 분리해 제공합니다.
+`BASIC.SYS` v2는 BF64 Atlas 32비트 보호 모드(`PM32`) 커널 위에서 동작하는 **QBasic 1.1 전용 스택 기반 바이트코드 VM + 풀스크린 TUI IDE**입니다. 코어는 순수 QBasic 1.1 바이트코드 컴파일러·VM으로 설계되었으며, **QB64 그래픽/사운드 확장**, **공식 640×480 VGA Mode 12h 네이티브 지원**, **C64 BASIC v2 호환 레이어**를 깔끔하게 통합 제공합니다.
 
 ```mermaid
 flowchart TD
@@ -17,8 +17,11 @@ flowchart TD
     LexComp --> BSC[".BSC v6 캐시\n(BG_CACHE 비동기 저장 + FNV-1a)"]
     BasicSys --> VM["스택 기반 바이트코드 VM\n(bas_vm.c, O(1) 스위치 디스패치)"]
     VM --> KHeap["kheap.pak\n(사전 메모리 예측 + 확장 가능 아레나)"]
-    VM --> Vga256["vga256.pak (커널 vga.c)\nMode 13h 320x200 256색 + DAC"]
+    VM --> Vga256["vga256.pak (Mode 13h)\n320x200 256색 + DAC"]
+    VM --> Vga12["vga12.pak (Mode 12h)\n공식 640x480 16색 네이티브"]
+    VM --> Audio["audio.pak (AC'97 / SB16)\nBEEP / SOUND / PLAY / _SND*"]
     Vga256 --> RM16["rm16_tramp.S\nReal-Mode BIOS INT 10h"]
+    Vga12 --> RM16
     VM --> VgaText["vga.pak / tui.pak\n80x25 텍스트 / TUI"]
     VM --> Kbd["kbd.pak\nINKEY$, _KEYHIT, Ctrl+Alt+Del"]
     VM --> BFFS["fs_bffs.c / BG_CACHE\nOPEN / BSAVE / BLOAD / KILL / .BSC"]
@@ -27,8 +30,10 @@ flowchart TD
 ### 커널 의존 PAK 목록
 | PAK 이름 | 역할 |
 | :--- | :--- |
-| `kheap.pak` | `alloc`, `zalloc`, `realloc`, `free` — VM 본체, 사전 예약/확장 아레나, 변수/배열, 가상 RAM, 파일 버퍼, 에디터 줄 저장 |
-| `vga256.pak` | 커널 소유 VGA Mode 13h 드라이버 (진입/복귀, 256색 DAC, 더블버퍼 `flip`, 픽셀/선/사각형/원/채우기/폰트) |
+| `kheap.pak` | `alloc`, `zalloc`, `realloc`, `free` — VM 본체, 사전 예약/확장 아레나, 변수/배열, 가상 RAM, 파일 버퍼, 에디터 줄별 동적 저장 |
+| `vga256.pak` | 커널 소유 VGA Mode 13h (`320×200×256`) 드라이버 (256색 DAC, 더블버퍼 `flip`, 픽셀/선/사각형/원/채우기/폰트) |
+| `vga12.pak` | 커널 소유 VGA Mode 12h (`640×480×16`) 공식 드라이버 (`SCREEN 12`/`11`/`_NEWIMAGE(640,480,12)`, 80×30 텍스트, 풀 그래픽 프리미티브) |
+| `audio.pak` | 커널 소유 사운드 드라이버 (Intel ICH AC'97 / Sound Blaster 16 — `BEEP`/`SOUND`/`PLAY` 자동 연동 및 `_SNDVOL`/`_SNDSTOP`/`_SNDDEV$`/`_SNDTYPE`) |
 | `vga.pak` / `tui.pak` | 텍스트 모드 출력(`PRINT`, `LOCATE`, `COLOR`) 및 TUI IDE 화면 |
 | `kbd.pak` | 비차단 키 입력(`INKEY$`, `_KEYHIT`, `_KEYDOWN`) 및 `KEY_CTRL_ALT_DEL`(`0x0199`) 강제 중단 |
 | `memstr.pak` | 문자열/메모리 유틸리티 (`strcasecmp`, `sb_append`, `u32_to_str` 등) |
@@ -50,10 +55,11 @@ BF64의 각 태스크는 **32 KB 커널 스택 (`TASK_STACK_BYTES = 32768`)** �
 - 화면 출력(`PRINT`/VGA 그리기), 입력 대기(`INKEY$`/`INPUT`/`SLEEP`), 루프 양보 시 `sched_heartbeat()`를 자동 갱신하여 정상 실행 중 오탐을 방지하고, 실제 무한 루프·행 상태만 OS Watchdog이 감지합니다.
 - `Optimize + .BSC` 모드에서 `.BSC` v6 캐시 쓰기는 `BG_CACHE` 백그라운드 워커(`fs_bg_write_file`)를 통해 비동기로 기록되어 실행 지연을 줄입니다.
 
-### 2.4 무제한 소스 줄 수 & 동적 파일 로딩
+### 2.4 무제한 소스 줄 수·줄 길이 & 동적 파일 로딩
 - `BasLineEntry.src_line`은 `uint32_t`로, 65,535줄 제한 없이 무제한 줄 번호를 추적합니다.
-- `bas_read_file_dyn()`은 **64 KB** 버퍼로 시작하여 파일이 더 크면 EOF까지 `s_heap->realloc`으로 2배씩 확장합니다(최대 16 MB 가드). `BASIC RUN`, `BASIC CHECK`, IDE 불러오기(`bed_load_file`), `.BSC` 로딩, `OPEN` 모두 이 경로를 사용합니다.
-- IDE 라인 배열(`BasEditor.lines`), 바이트코드/풀(`BasProg`), 변수 테이블(`vm->vars`), 정적 변수(`vm->static_vars`), 배열(`vm->arrs`), 사용자 정의 `TYPE` 테이블 모두 2배 확장(`realloc`) 방식입니다.
+- `bas_read_file_dyn()`은 **64 KB** 버퍼로 시작하여 파일이 더 크면 EOF까지 `s_heap->realloc`으로 2배씩 확장합니다(최대 16 MB 가드).
+- IDE 에디터(`bas_ide.c`)는 **줄별 동적 메모리 할당(`BasEdLine`)**으로 동작해 512바이트 줄 절단 없이 긴 줄도 손실 없이 읽고 편집하며, CR 단독(`\r`) 줄바꿈과 임베디드 `\0` 치환, OOM 시 경고 없는 부분 로드 방지를 지원합니다.
+- 바이트코드/풀(`BasProg`), 변수 테이블(`vm->vars`), 정적 변수(`vm->static_vars`), 배열(`vm->arrs`), 사용자 정의 `TYPE` 테이블 모두 2배 확장(`realloc`) 방식입니다.
 
 ### 2.5 64 KB 기본 가상 RAM (`vmem`) + 자동 확장
 - VM 초기화(`bas_vm_init`) 시 `vm->vmem`은 기본 **64 KB (`BAS_VMEM_SIZE = 65536U`)** 로 할당됩니다.
@@ -131,7 +137,7 @@ BF64의 각 태스크는 **32 KB 커널 스택 (`TASK_STACK_BYTES = 32768`)** �
 - **수학**: `SIN`, `COS`, `TAN`, `ATN`, `_ATAN2`, `_HYPOT`, `SQR`, `LOG`, `EXP`, `ABS`, `SGN`, `INT`, `FIX`, `CINT`, `CLNG`, `CSNG`, `CDBL`, `_ROUND`, `_CEIL`, `_PI`, `_D2R`, `_R2D`, `RND`, `RANDOMIZE`.
 - **문자열/변환**: `LEN`, `ASC`, `VAL`, `CHR$`, `STR$`, `LEFT$`, `RIGHT$`, `MID$` (함수 및 문장 대입), `INSTR`, `UCASE$`, `LCASE$`, `LTRIM$`, `RTRIM$`, `SPACE$`, `STRING$`, `SPC`, `TAB`, `HEX$`, `OCT$`, `BIN$`, `MKI$`/`MKL$`/`MKS$`/`MKD$`, `CVI`/`CVL`/`CVS`/`CVD`.
 - **서식 출력**: `PRINT [#n,] [USING fmt$;] ...` (`#`, `.`, `,`, `+`, `$$`, `!`, `&`, `\  \`, `_`, 콘솔 14컬럼 쉼표 구역), `WRITE [#n,]`.
-- **시스템/입력**: `INKEY$`, `_KEYHIT`, `_KEYDOWN`, `GET var$`, `INPUT`, `LINE INPUT`, `INPUT$`, `CSRLIN`, `POS`, `SCREEN(r,c)`, `DATE$`, `TIME$`, `TIMER`, `TI`, `TI$`, `SLEEP`, `_LIMIT`, `DELAY`, `PEEK`, `POKE`, `INP(&H3DA)`, `WAIT`, `FRE`, `ERR`, `ERL`.
+- **시스템/입력/오디오 조회**: `INKEY$`, `_KEYHIT`, `_KEYDOWN`, `GET var$`, `INPUT`, `LINE INPUT`, `INPUT$`, `CSRLIN`, `POS`, `SCREEN(r,c)`, `DATE$`, `TIME$`, `TIMER`, `TI`, `TI$`, `SLEEP`, `_LIMIT`, `DELAY`, `PEEK`, `POKE`, `INP(&H3DA)`, `WAIT`, `FRE`, `ERR`, `ERL`, `_SNDDEV$`, `_SNDTYPE`.
 
 ### 4.4 파일 입출력 (최대 16개 동시 오픈)
 - **순차/바이너리/랜덤 모드**: `OPEN path$ FOR INPUT|OUTPUT|APPEND|BINARY|RANDOM AS #n [LEN = m]`, `CLOSE [#n]`, `FREEFILE`, `KILL path$`.
@@ -142,19 +148,24 @@ BF64의 각 태스크는 **32 KB 커널 스택 (`TASK_STACK_BYTES = 32768`)** �
 
 ## 5. 그래픽 & 사운드 서브시스템
 
-### 5.1 커널 VGA 256색 (`vga256.pak`) 연동
-그래픽 모드는 `BASIC.SYS`가 하드웨어를 직접 만지지 않고 **커널의 `vga256.pak`** ([`sources/vga.c`](../sources/vga.c))에 위임합니다.
-- **모드 전환**: `rm16_tramp.S` Mode 2를 통해 실제 **Real-Mode BIOS `INT 10h` (`AX=0013h` / `AX=0003h`)** 로 전환 후 `PM32`로 복귀하여 VirtualBox(VBoxVGA/VMSVGA) 및 실기 호환성을 확보했습니다.
-- **안정성 가드**: 그래픽 모드 활성 중에는 텍스트 커서/VT 전환이 차단되며, 프로그램 종료·`Ctrl+Alt+Del` 중단·커널 패닉(`vga_set_boot_direct`)·`KILL`(`sched_kill`) 시 자동으로 80×25 텍스트 모드로 복구됩니다.
+### 5.1 커널 VGA (`vga256.pak` & 공식 640×480 `vga12.pak`) 연동
+그래픽 모드는 `BASIC.SYS`가 하드웨어를 직접 만지지 않고 **커널의 `vga256.pak` (320×200×256)** 및 **`vga12.pak` (공식 640×480×16)** ([`sources/vga.c`](../sources/vga.c))에 위임합니다.
+- **네이티브 640×480 Mode 12h**: `SCREEN 12`, `SCREEN 11`, `SCREEN _NEWIMAGE(640, 480, 12)` 실행 시 커널 `vga12.pak`으로 직접 진입하며 `_WIDTH = 640`, `_HEIGHT = 480`, 80×30(8×16 폰트) 텍스트, `GET`/`PUT` 스프라이트, `VIEW`/`WINDOW`/`PMAP`, `PALETTE`를 네이티브 해상도로 처리합니다.
+- **모드 전환 & 안정성 가드**: `rm16_tramp.S` Mode 2를 통해 실제 Real-Mode BIOS `INT 10h`로 전환하며, `SCREEN 0` 복귀 시 텍스트 커서 상태(`LOCATE`)를 깔끔하게 초기화합니다. 프로그램 종료·`Ctrl+Alt+Del`·커널 패닉·`KILL` 시 자동으로 80×25 텍스트 모드로 복구됩니다.
 
 ### 5.2 지원 그래픽 명령어
-- **화면/팔레트**: `SCREEN 0|7|9|11|12|13|_NEWIMAGE(w, h, 256)` (가상 좌표를 320×200으로 자동 스케일), `PCOPY`, `_DISPLAY`, `_AUTODISPLAY`, `PALETTE` / `PALETTE USING` / `_PALETTECOLOR`, `OUT &H3C8`/`&H3C9` (6-bit VGA DAC 직접 제어), `_RGB` / `_RGB32` / `_RGBA`, `_WIDTH`, `_HEIGHT`.
+- **화면/팔레트**: `SCREEN 0|7|9|11|12|13|_NEWIMAGE(w, h, bpp)`, `PCOPY`, `_DISPLAY`, `_AUTODISPLAY`, `PALETTE` / `PALETTE USING` / `_PALETTECOLOR`, `OUT &H3C8`/`&H3C9` (6-bit VGA DAC 직접 제어), `_RGB` / `_RGB32` / `_RGBA`, `_WIDTH`, `_HEIGHT`.
 - **좌표계**: `WINDOW [SCREEN] (x1, y1)-(x2, y2)` (실수 좌표 정밀 매핑), `VIEW [SCREEN] (x1, y1)-(x2, y2)`, `PMAP`.
 - **그리기/스프라이트**: `PSET`, `PRESET`, `POINT(x, y)` / `POINT(0..3)`, `LINE [STEP](x1,y1)-[STEP](x2,y2) [, col] [, B|BF]`, `CIRCLE [STEP](x, y), r [, col [, start [, end [, aspect]]]]`, `PAINT [STEP](x, y), fill [, border]`, `DRAW cmd$` (거북이 그래픽 `U/D/L/R/E/F/G/H/M/B/N/C`), `GET (x1,y1)-(x2,y2), arr()`, `PUT (x,y), arr() [, PSET|XOR|AND|OR|PRESET]`, `_PRINTSTRING (x, y), text$`.
 
-### 5.3 사운드 (PC 스피커 PIT Ch.2)
-- `BEEP`, `SOUND freq_hz, ticks`
-- `PLAY mml$`: QBasic MML 문법(`O0..O6`, `>`/`<`, `L1..L64`, `T32..T255`, `P`/`R` 쉼표, `A..G` + `#`/`+`/`-`/점음표 `.`, `N0..N84`) 지원 및 연주 중 중단 키 폴링.
+### 5.3 사운드 드라이버 (`audio.pak`) 연동 & PC 스피커 폴백
+- **커널 사운드 드라이버 우선 출력**: `BEEP`, `SOUND freq_hz, ticks`, `PLAY mml$` 실행 시 AC'97 또는 SB16이 감지되어 있으면 자동으로 `audio.pak->tone()`을 호출해 동기 대기하며(`Ctrl+C`/`Ctrl+Alt+Del` 즉시 중단 및 `audio.stop()` 지원), 사운드 카드가 없으면 PIT Ch.2 PC 스피커로 자동 폴백합니다.
+- **확장 사운드 명령/함수**:
+  - `_SNDVOL vol` — 커널 오디오 마스터 볼륨 설정 (`0..15`)
+  - `_SNDSTOP` — 재생 중인 오디오 즉시 정지
+  - `_SNDDEV$` — 감지된 오디오 장치명 문자열 반환 (예: `"Intel ICH AC'97 (VRA)"`, `"Sound Blaster 16 (ISA 0x220, DSP v4.5)"`, `"PC Speaker"`)
+  - `_SNDTYPE` — 오디오 장치 타입 코드 반환 (`0` = 없음/PC 스피커, `1` = SB16, `2` = AC'97)
+- **QBasic MML 및 무음 지원**: `SOUND 32767, ticks` 무음 대기, `PLAY mml$` 호출 간 옥타브/템포/길이 상태 유지 및 `MN`(Normal)/`ML`(Legato)/`MS`(Staccato) 아티큘레이션 지원.
 
 ---
 
@@ -162,7 +173,7 @@ BF64의 각 태스크는 **32 KB 커널 스택 (`TASK_STACK_BYTES = 32768`)** �
 
 | 세그먼트 / 주소 범위 | 동작 |
 | :--- | :--- |
-| `DEF SEG = &HA000` (`0..63999`) | **DOS VGA Mode 13h VRAM 직결** → 커널 `vga256.pak` 320×200 프레임버퍼 직접 읽기/쓰기 (`BSAVE`/`BLOAD` 포함) |
+| `DEF SEG = &HA000` | **VGA VRAM 직결** — Mode 13h(`0..63999` → `vga256.pak`) 및 Mode 12h(640×480 → `vga12.pak`) 프레임버퍼 직접 읽기/쓰기 (`BSAVE`/`BLOAD` 포함) |
 | `DEF SEG = &HB800` (`0..3999`) | **DOS 80×25 텍스트 VRAM 직결** → 문자/속성 바이트 쌍을 `vga.pak` 텍스트 화면에 즉시 출력 |
 | `DEF SEG = 0`, `0x00A2` (`PEEK`) | 커널 틱 카운터 하위 8비트 (C64 `TI`) |
 | `DEF SEG = 0`, `0x00C6`/`0x00CB` (`PEEK`) | 키 버퍼 상태 / 마지막 ASCII 키 (C64 키보드) |
@@ -187,18 +198,17 @@ BF64의 각 태스크는 **32 KB 커널 스택 (`TASK_STACK_BYTES = 32768`)** �
 | `F4` | 현재 버퍼 문법/호환성 검사 (`BASIC CHECK`) |
 | `F6` | 실행 모드 전환 (`Classic` ↔ `Optimize + .BSC v6`) |
 | `Ctrl+O` / `Ctrl+S` / `F2` / `Ctrl+N` | 파일 열기 / 저장 / 다른 이름으로 저장 / 새 문서 (미저장 변경 시 확인) |
-| `Ctrl+Alt+Del` 또는 `Ctrl+C` | 무한 루프·`SLEEP`·`PLAY` 실행 중 강제 중단 (`[Break: Ctrl+Alt+Del]`) |
-| `ESC` / `Ctrl+Q` | IDE 종료 (미저장 변경 시 확인 대화상자, 가로 스크롤 최대 512자 지원) |
+| `Ctrl+Alt+Del` 또는 `Ctrl+C` | 무한 루프·`SLEEP`·`PLAY`·`SOUND` 실행 중 강제 중단 (`[Break: Ctrl+Alt+Del]`) |
+| `ESC` / `Ctrl+Q` | IDE 종료 (미저장 변경 시 확인 대화상자, 줄별 동적 버퍼로 긴 줄 무손실 편집) |
 
 ---
 
-## 8. 검증 현황 (`Build 2026.00106`)
+## 8. 검증 현황 (`Build 2027.00023`)
 
-- **호스트 단위 테스트** ([`sources/tests/test_basic_sys_b3_0.c`](../sources/tests/test_basic_sys_b3_0.c), 총 15개 스위트):
+- **호스트 단위 테스트** ([`sources/tests/test_basic_sys_b3_0.c`](../sources/tests/test_basic_sys_b3_0.c)):
   - C64 `PEEK`/`POKE` + `PRINT`, Classic/Optimize `.BSC v6` 캐시 및 RO 볼륨 방어
   - `3dcube25.bas` 3D 큐브 3프레임 렌더링 검증 (`15,632` 픽셀)
+  - 공식 640×480 Mode 12h(`SCREEN 12`, `vga12.pak`) 및 사운드 드라이버(`audio.pak`, `_SNDVOL`/`_SNDSTOP`/`_SNDDEV$`/`_SNDTYPE`, `PLAY` `MN`/`ML`/`MS`) 연동 검증
   - QB64 확장(`SELECT CASE`, 재귀 `FUNCTION`, `SUB`, 파일 I/O), VGA 256색 DAC/스프라이트/`DRAW`/`_PRINTSTRING`
-  - `Ctrl+Alt+Del` 무한루프 강제 중단
-  - QBasic 1.1 전체(`TYPE`, `DEFSTR`/`DEF FN`, 3D `REDIM PRESERVE`, `LBOUND`/`UBOUND`, `ON ERROR`/`RESUME`, `PRINT USING`, `PLAY`, `BINARY`/`RANDOM`/`SEEK`/`LOC`, `BSAVE`/`BLOAD`, `WINDOW`/`VIEW`/`CIRCLE` 호, 100 KB/120 KB 동적 `vmem` 확장, 2,100줄 소스 실행, 13단계 연산자 우선순위, `STATIC`, 배열 별칭 전달, `BASIC CHECK` 차단 검증)
-  - `Build 2026.00085+` 회귀 테스트: 배열 원소 `SWAP`/`GET #`, NUL 포함 `MKI$`/`MKL$`/`CHR$(0)`, `RANDOM` 레코드 오프셋, `KILL`, 프로시저 로컬 `DIM`, `EXIT FUNCTION` 시 `FOR`/`SELECT` 스택 정리, `SUB` 내부 0인자 `FUNCTION` 호출, 실수 `WINDOW` `LINE`/`POINT`, 손상 `.BSC` 차단
-- **결과**: 전체 7종 테스트 스위트 통과, `make -C sources check` 경고 0건, 힙 메모리 누수 **0 bytes**.
+  - `Ctrl+Alt+Del` 무한루프 강제 중단, QBasic 1.1 전체 문법 및 회귀 테스트, 동적 줄 에디터(`CR`/`\0`/긴 줄) 검증
+- **결과**: 전체 9종 호스트 테스트 스위트 통과, `make -C sources check` 경고 0건, 힙 메모리 누수 **0 bytes**.

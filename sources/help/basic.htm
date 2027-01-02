@@ -21,13 +21,13 @@ BASIC CHECK GAME.BAS  ; Syntax check + Pre-flight Est. RAM report</pre>
 <table>
   <tr><th>Mode</th><th>Resolution &amp; Colors</th><th>Notes</th></tr>
   <tr><td><code>SCREEN 0</code></td><td>80&times;25 Text (16 colors)</td><td><code>LOCATE</code>, <code>COLOR</code>, <code>CLS</code>, <code>PRINT</code></td></tr>
-  <tr><td><code>SCREEN 12</code></td><td>640&times;480 (16 colors)</td><td>High-resolution planar VGA</td></tr>
+  <tr><td><code>SCREEN 12</code></td><td>640&times;480 (16 colors)</td><td>Official native <code>vga12.pak</code> Mode 12h (also <code>SCREEN 11</code> / <code>_NEWIMAGE(640,480,12)</code>; 80&times;30 text, <code>GET</code>/<code>PUT</code> sprites)</td></tr>
   <tr><td><code>SCREEN 13</code></td><td>320&times;200 (256 colors)</td><td>Fast linear framebuffer; <code>SCREEN 13, 1</code> enables double-buffering + VSync <code>FLIP</code></td></tr>
 </table>
 <ul>
-  <li><b>Drawing:</b> <code>PSET</code>, <code>PRESET</code>, <code>LINE</code> (<code>B</code>/<code>BF</code>), <code>CIRCLE</code>, <code>PAINT</code>, <code>WINDOW</code>, <code>VIEW</code>, <code>PMAP</code>, <code>POINT</code>, <code>PALETTE</code>, <code>STEP</code> relative coords.</li>
+  <li><b>Drawing:</b> <code>PSET</code>, <code>PRESET</code>, <code>LINE</code> (<code>B</code>/<code>BF</code>), <code>CIRCLE</code>, <code>PAINT</code>, <code>GET</code>/<code>PUT</code>, <code>WINDOW</code>, <code>VIEW</code>, <code>PMAP</code>, <code>POINT</code>, <code>PALETTE</code>, <code>STEP</code> relative coords.</li>
   <li><b>Input &amp; Timing:</b> <code>INKEY$</code>, <code>KEYHIT</code>, <code>INPUT$</code>, <code>SLEEP</code>, <code>TIMER</code>, <code>WAIT &amp;H3DA, 8</code>. Input waits in VGA mode automatically send OS Watchdog heartbeats so games never trigger false hangs.</li>
-  <li><b>Audio:</b> <code>SOUND freq, duration</code> and <code>BEEP</code> via the PC speaker PIT channel 2.</li>
+  <li><b>Kernel Audio Driver (<code>audio.pak</code>):</b> <code>BEEP</code>, <code>SOUND freq, ticks</code> (<code>32767</code> = silent pause), and <code>PLAY</code> MML (persistent <code>O</code>/<code>L</code>/<code>T</code> + <code>MN</code>/<code>ML</code>/<code>MS</code>) automatically route to <b>Intel ICH AC'97</b> or <b>Sound Blaster 16</b> when detected (PC speaker fallback). Extended audio controls: <code>_SNDVOL 0..15</code>, <code>_SNDSTOP</code>, <code>_SNDDEV$</code>, <code>_SNDTYPE</code>.</li>
 </ul>
 <h2 id="mem">10.4 Memory Estimator, Arena &amp; .BSC Cache</h2>
 <ul>

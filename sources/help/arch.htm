@@ -9,7 +9,7 @@
 <p>BF64 Atlas separates hardware control, session management, and user tools into three strict layers:</p>
 <table>
   <tr><th>Layer</th><th>Module</th><th>Role</th></tr>
-  <tr><td><b>Layer 1</b></td><td><code>C:\SYSTEM\KERNEL.SYS</code></td><td>32-bit kernel: IDT, PIC/PIT, E820 kheap, scheduler, VGA/KBD/ATA/FDC, BFFS</td></tr>
+  <tr><td><b>Layer 1</b></td><td><code>C:\SYSTEM\KERNEL.SYS</code></td><td>32-bit kernel: IDT, PIC/PIT (250 Hz), E820 kheap, Stride scheduler, VGA (Text/13h/12h), AC'97/SB16 Audio, KBD/Mouse, ATA/DMA FDC, BFFS</td></tr>
   <tr><td><b>Layer 2</b></td><td><code>C:\SYSTEM\OS.SYS</code><br><code>C:\SYSTEM\TERMINAL.SYS</code></td><td>Background OS daemon (TID 1) &amp; per-VT interactive shell (TERM#1..#4)</td></tr>
   <tr><td><b>Layer 3</b></td><td><code>C:\TOOL\*.SYS</code><br><code>C:\APPS\*</code></td><td>Relocatable system utilities &amp; user-installed applications</td></tr>
 </table>
@@ -28,7 +28,7 @@
 <h2 id="modules">2.3 Relocatable SYS1 &amp; Dynamic PAK1</h2>
 <ul>
   <li><b>SYS1 Relocatable Apps:</b> Linked at base <code>0x00000000</code> with <code>R_386_32</code> relocation tables. Each launch allocates fresh memory from <code>kheap</code> tagged with the child's <code>TID</code>, allowing multiple concurrent instances across VTs (e.g., two <code>EDIT.SYS</code> sessions at once).</li>
-  <li><b>PAK1 Shared Libraries:</b> Modular kernel &amp; disk libraries (<code>vga.pak</code>, <code>vga12.pak</code>, <code>vga256.pak</code>, <code>kbd.pak</code>, <code>tui.pak</code>, <code>kheap.pak</code>, <code>memstr.pak</code>, plus dynamic <code>C:\SYSTEM\PAK\EDITSTAT.PAK</code>) looked up by name via <code>pak_reg-&gt;get()</code>.</li>
+  <li><b>PAK1 Shared Libraries (13 Static + Dynamic):</b> Static kernel packs (<code>vga.pak</code>, <code>vga12.pak</code>, <code>vga256.pak</code>, <code>audio.pak</code>, <code>kbd.pak</code> with <code>try_getkey</code>, <code>mouse.pak</code>, <code>timing.pak</code>, <code>tui.pak</code>, <code>kheap.pak</code>, <code>memstr.pak</code>, <code>fs.pak</code>, <code>endian.pak</code>, <code>bfutil.pak</code>) plus relocatable dynamic DLLs in <code>C:\SYSTEM\PAK\</code>: <code>EDITSTAT.PAK</code> and <code>SWREND.PAK</code> (<b>ABI v7</b> 16.16 fixed-point 3D renderer &amp; pure-mesh Binary BVH Hybrid RTX).</li>
   <li><b>32 KB Per-Task Stacks:</b> Every preemptive task runs on its own 32 KB stack (<code>TASK_STACK_BYTES</code>) to support deep recursion and graphics calls safely.</li>
 </ul>
 <hr>

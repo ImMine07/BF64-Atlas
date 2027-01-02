@@ -30,6 +30,7 @@ UNINSTALL MYAPP               ; Remove user app &amp; its APPS.DB entry</pre>
 <p>Insert a floppy or attach a secondary disk and run <code>RUN A:</code> (or press <code>Enter</code> on the drive in <code>FM.SYS</code>):</p>
 <ul>
   <li><b>32-bit <code>bf64app1</code> Disk:</b> Loaded directly into <code>kheap</code> with <code>R_386_32</code> relocation (plus any bundled <code>PAK1</code> DLL) and isolated per-TID.</li>
+  <li><b>Bundled Showcase Disks:</b> <code>bf64_3d.img</code> (640&times;480 3D &amp; Pure-Mesh RTX demo with <code>WASD</code>/Arrows free camera, <code>Space</code>/<code>P</code> animation pause, <code>G</code> reflection falloff, and clickable <code>ANIM</code>/<code>RTX</code>/<code>RES</code> HUD buttons), <code>bf64_snd.img</code> (10-test AC'97 / SB16 / PC Speaker audio driver tester), <code>bf64_edit.img</code>, and <code>bf64_panic.img</code>.</li>
   <li><b>Legacy 16-bit <code>bf64exec</code> Disk:</b> After confirmation, the kernel transitions cleanly through <code>rm16_tramp</code> back to Real Mode and chainloads the boot sector at <code>0x7C00</code>.</li>
 </ul>
 <hr>
