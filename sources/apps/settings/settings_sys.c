@@ -1,4 +1,4 @@
-#include "../bf64.h"
+#include "../../bf64.h"
 
 /* =========================================================================
  * BF64 Atlas b3.0 - Standalone System Settings (C:\TOOL\SETTINGS.SYS)

@@ -1,5 +1,5 @@
 #ifndef BF64_HOST_TEST
-#include "../bf64.h"
+#include "../../bf64.h"
 #else
 #include <stdint.h>
 #include <stddef.h>
@@ -29,7 +29,7 @@ const SysBinHeader g_sys_hdr __attribute__((section(".sys_hdr"), used)) = {
 };
 #endif
 
-#include "html_core.h"
+#include "../html/html_core.h"
 
 #define HELP_DEFAULT_PKG    "C:\\SYSTEM\\HELP\\ATLAS.HLP"
 #define HELP_TOC_W          204
