@@ -114,7 +114,7 @@ bool fs_load_sys_module_reloc_at(uint8_t dev_id, uint16_t parent_id,
     uint32_t base_addr = (uint32_t)(uintptr_t)buf;
     for (uint32_t i = 0; i < hdr.reloc_count; i++) {
         uint32_t roff = pak_rd32(buf + hdr.reloc_off + i * 4U);
-        if (roff + 4U > hdr.image_size) {
+        if (hdr.image_size < 4U || roff > hdr.image_size - 4U) {
             kfree(buf);
             return false;
         }
@@ -368,7 +368,7 @@ static bool pkg1_extract_entry_di(const DriveInfo *di,
     uint32_t comp_sz  = pak_rd32(e + 0x20U);
     uint32_t raw_sz   = pak_rd32(e + 0x24U);
     uint32_t exp_chk  = pak_rd32(e + 0x28U);
-    if (raw_sz == 0U || data_off + comp_sz > pkg_size || raw_sz > 524288U) return false;
+    if (raw_sz == 0U || data_off > pkg_size || comp_sz > pkg_size - data_off || raw_sz > 524288U) return false;
 
     if (out_name) {
         int np = 0;
@@ -1142,7 +1142,7 @@ bool fs_load_sys_module_reloc_floppy(uint8_t dev_id, const char *base, const cha
     uint32_t base_addr = (uint32_t)(uintptr_t)buf;
     for (uint32_t i = 0; i < hdr.reloc_count; i++) {
         uint32_t roff = pak_rd32(buf + hdr.reloc_off + i * 4U);
-        if (roff + 4U > hdr.image_size) {
+        if (hdr.image_size < 4U || roff > hdr.image_size - 4U) {
             kfree(buf);
             return false;
         }

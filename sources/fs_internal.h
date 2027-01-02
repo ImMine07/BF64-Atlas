@@ -37,6 +37,8 @@ bool bffs_write_file(const DriveInfo *di, const char *base, const char *ext,
                      const uint8_t *data, uint32_t size_bytes);
 void bffs_remove_sys_legacy_in(const DriveInfo *di, uint16_t parent_id,
                                const char *base, const char *ext);
+bool bffs_remove_entry_in(const DriveInfo *di, uint16_t parent_id,
+                          const char *base, const char *ext, bool allow_empty_dir);
 bool bffs_write_sys_file(const DriveInfo *di, const uint8_t *stage2_buf, uint32_t stage2_bytes,
                          const uint8_t *kernel_buf, uint32_t kernel_bytes,
                          void (*progress_cb)(uint32_t cur, uint32_t tot));

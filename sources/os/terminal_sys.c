@@ -157,6 +157,11 @@ static void cmd_sysinfo(void) {
     bool is_full = (!s_host->vga12_full_copy || *s_host->vga12_full_copy != 0U);
     s_vga->shell_puts("  Display Mode : ");
     s_vga->shell_puts(is_full ? "Full Frame Copy (Recommended)\n" : "Dirty Region Blit\n");
+    const AudioPakApi *aud = (s_host->pak_reg && s_host->pak_reg->get)
+                           ? (const AudioPakApi *)s_host->pak_reg->get("audio.pak") : NULL;
+    s_vga->shell_puts("  Audio Device : ");
+    s_vga->shell_puts((aud && aud->device_name) ? aud->device_name() : "None");
+    s_vga->shell_puts("\n");
     s_vga->shell_puts("  Modules      : "); s_host->vga_shell_put_u32(stat_cnt);
     s_vga->shell_puts(" Built-in, "); s_host->vga_shell_put_u32(dyn_cnt);
     s_vga->shell_puts(" Loaded\n");

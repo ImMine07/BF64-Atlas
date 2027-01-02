@@ -14,13 +14,13 @@
 
 #define BF64_VER_MAJOR      3
 #define BF64_VER_MINOR      0
-#define BF64_BUILD_YEAR     2026
-#define BF64_BUILD_SEQ      127
+#define BF64_BUILD_YEAR     2027
+#define BF64_BUILD_SEQ      23
 #define BF64_OS_NAME        "BF64 Atlas"
 #define BF64_VERSION        "Atlas"
 #define BF64_CODENAME       "Atlas"
-#define BF64_BUILD_STR      "2026.00127"
-#define BF64_VER_FULL       "BF64 Atlas (Build 2026.00127)"
+#define BF64_BUILD_STR      "2027.00023"
+#define BF64_VER_FULL       "BF64 Atlas (Build 2027.00023)"
 #define BF64_VER_MAGIC      0x52564642U /* "BFVR" */
 
 #define BFC_MAGIC           0x31434642U /* "BFC1" */
@@ -237,9 +237,28 @@ void     vga12_putpx(int x, int y, uint8_t col);
 void     vga12_hline(int x, int y, int w, uint8_t col);
 void     vga12_fill_rect(int x, int y, int w, int h, uint8_t col);
 const uint8_t *vga12_font_8x16(void);
+uint8_t  vga12_getpx(int x, int y);
+void     vga12_line(int x0, int y0, int x1, int y1, uint8_t col);
+void     vga12_box(int x0, int y0, int x1, int y1, uint8_t col, bool filled);
+void     vga12_circle(int cx, int cy, int r, uint8_t col);
+void     vga12_paint(int sx, int sy, uint8_t fill_col, uint8_t border_col);
+void     vga12_draw_text(int x, int y, const char *txt, uint8_t col);
+void     vga12_set_pal(uint8_t idx, uint8_t r8, uint8_t g8, uint8_t b8);
+void     vga12_blit_linear(const uint8_t *src);
 uint8_t  vga_gfx_suspend_for_modal(void);
 void     vga_gfx_resume_from_modal(uint8_t saved_mode);
 void     vga_gfx_discard_suspended(void);
+
+/* audio.c (Intel ICH AC'97 PCI + Sound Blaster 16 ISA) */
+void        audio_init(void);
+uint8_t     audio_device_type(void);
+const char *audio_device_name(void);
+void        audio_set_volume(uint8_t vol_0_15);
+uint8_t     audio_get_volume(void);
+bool        audio_play_pcm(const uint8_t *pcm8, uint32_t len, uint32_t rate_hz);
+bool        audio_tone(uint32_t freq_hz, uint32_t ms);
+void        audio_stop(void);
+bool        audio_is_playing(void);
 
 /* kbd.c */
 uint16_t kbd_getkey(void);
